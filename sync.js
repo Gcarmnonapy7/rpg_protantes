@@ -1,0 +1,427 @@
+(function (global) {
+  'use strict';
+
+  const ROOM_STORAGE_KEY = 'rpg_room_code_v1';
+  const PEER_PREFIX = 'cronicas-rpg-v6-';
+  const BC_PREFIX = 'cronicas_rpg_sync_';
+
+  let mode = 'idle'; // 'idle' | 'host' | 'client'
+  let roomCode = '';
+  let peer = null;
+  let hostConn = null;
+  const clientConns = new Map();
+  let bc = null;
+  let reconnectTimer = null;
+  let activeHandlers = {};
+  let currentStatus = 'offline'; // 'offline' | 'connecting' | 'online' | 'error'
+
+  function sanitizeRoomCode(raw) {
+    const cleaned = String(raw || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 24);
+    return cleaned;
+  }
+
+  function generateRandomCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let out = 'MESA-';
+    for (let i = 0; i < 4; i += 1) {
+      out += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return out;
+  }
+
+  function getOrCreateRoomCode() {
+    try {
+      const saved = sanitizeRoomCode(global.localStorage && global.localStorage.getItem(ROOM_STORAGE_KEY));
+      if (saved) return saved;
+      const fresh = generateRandomCode();
+      if (global.localStorage) global.localStorage.setItem(ROOM_STORAGE_KEY, fresh);
+      return fresh;
+    } catch (_err) {
+      return generateRandomCode();
+    }
+  }
+
+  function setRoomCode(raw) {
+    const clean = sanitizeRoomCode(raw) || generateRandomCode();
+    try {
+      if (global.localStorage) global.localStorage.setItem(ROOM_STORAGE_KEY, clean);
+    } catch (_err) {}
+    return clean;
+  }
+
+  function getUrlRoomCode() {
+    try {
+      if (!global.location || !global.location.search) return '';
+      const params = new URLSearchParams(global.location.search);
+      return sanitizeRoomCode(params.get('sala') || '');
+    } catch (_err) {
+      return '';
+    }
+  }
+
+  function buildInviteUrl(code) {
+    const clean = sanitizeRoomCode(code) || getOrCreateRoomCode();
+    try {
+      if (!global.location) return '?sala=' + encodeURIComponent(clean);
+      const url = new URL(global.location.href);
+      url.searchParams.set('sala', clean);
+      return url.toString();
+    } catch (_err) {
+      return '?sala=' + encodeURIComponent(clean);
+    }
+  }
+
+  function emitStatus(statusText, overrideStatus) {
+    if (overrideStatus) currentStatus = overrideStatus;
+    if (typeof activeHandlers.onStatus === 'function') {
+      activeHandlers.onStatus({
+        mode: mode,
+        status: currentStatus,
+        statusText: statusText || '',
+        peersCount: mode === 'host' ? clientConns.size : (hostConn && hostConn.open ? 1 : 0),
+        roomCode: roomCode
+      });
+    }
+  }
+
+  function postBc(msg) {
+    if (!bc) return;
+    try {
+      bc.postMessage(msg);
+    } catch (_err) {}
+  }
+
+  function setupBroadcastChannel(code) {
+    if (bc) {
+      try { bc.close(); } catch (_err) {}
+      bc = null;
+    }
+    if (typeof global.BroadcastChannel !== 'function' || !code) return;
+    try {
+      bc = new global.BroadcastChannel(BC_PREFIX + code.toLowerCase());
+      bc.onmessage = function (evt) {
+        const msg = evt && evt.data;
+        if (!msg || typeof msg !== 'object') return;
+        handleIncomingMessage(msg, null);
+      };
+    } catch (_err) {
+      bc = null;
+    }
+  }
+
+  function sendToConn(conn, msg) {
+    if (!conn || !conn.open) return;
+    try {
+      conn.send(msg);
+    } catch (_err) {}
+  }
+
+  function handleIncomingMessage(msg, sourceConn) {
+    if (mode === 'host') {
+      if (msg.type === 'REQUEST_SYNC') {
+        if (typeof activeHandlers.getPayload === 'function') {
+          const payload = activeHandlers.getPayload();
+          const out = { type: 'STATE_SYNC', payload: payload };
+          if (sourceConn) sendToConn(sourceConn, out);
+          else postBc(out);
+        }
+        return;
+      }
+      if (msg.type === 'PLAYER_SYNC' && msg.payload) {
+        if (typeof activeHandlers.onPlayerSync === 'function') {
+          activeHandlers.onPlayerSync(msg.payload);
+        }
+        return;
+      }
+      if (msg.type === 'REACTION_CHOICE' && msg.payload) {
+        if (typeof activeHandlers.onReactionChoice === 'function') {
+          activeHandlers.onReactionChoice(msg.payload);
+        }
+        return;
+      }
+      if (msg.type === 'FX_EVENT' && msg.payload) {
+        if (typeof activeHandlers.onFxEvent === 'function') {
+          activeHandlers.onFxEvent(msg.payload);
+        }
+        clientConns.forEach(function (c) {
+          if (c !== sourceConn) sendToConn(c, { type: 'FX_EVENT', payload: msg.payload });
+        });
+        postBc({ type: 'FX_EVENT', payload: msg.payload });
+      }
+      return;
+    }
+
+    if (mode === 'client') {
+      if (msg.type === 'STATE_SYNC' && msg.payload) {
+        if (typeof activeHandlers.onStateSync === 'function') {
+          activeHandlers.onStateSync(msg.payload);
+        }
+        return;
+      }
+      if (msg.type === 'FX_EVENT' && msg.payload) {
+        if (typeof activeHandlers.onFxEvent === 'function') {
+          activeHandlers.onFxEvent(msg.payload);
+        }
+      }
+    }
+  }
+
+  function disconnect() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    mode = 'idle';
+    currentStatus = 'offline';
+    clientConns.forEach(function (c) {
+      try { c.close(); } catch (_err) {}
+    });
+    clientConns.clear();
+    if (hostConn) {
+      try { hostConn.close(); } catch (_err) {}
+      hostConn = null;
+    }
+    if (peer) {
+      try { peer.destroy(); } catch (_err) {}
+      peer = null;
+    }
+    if (bc) {
+      try { bc.close(); } catch (_err) {}
+      bc = null;
+    }
+    emitStatus('Offline', 'offline');
+  }
+
+  function startHost(code, handlers) {
+    disconnect();
+    roomCode = setRoomCode(code);
+    activeHandlers = handlers || {};
+    mode = 'host';
+    currentStatus = 'connecting';
+    setupBroadcastChannel(roomCode);
+    emitStatus('Iniciando sala ' + roomCode + '...', 'connecting');
+
+    if (typeof activeHandlers.getPayload === 'function') {
+      postBc({ type: 'STATE_SYNC', payload: activeHandlers.getPayload() });
+    }
+
+    if (typeof global.Peer !== 'function') {
+      currentStatus = 'online';
+      emitStatus('Sala ' + roomCode + ' (Abas Locais)', 'online');
+      return;
+    }
+
+    try {
+      peer = new global.Peer(PEER_PREFIX + roomCode.toLowerCase(), { debug: 0 });
+    } catch (_err) {
+      currentStatus = 'online';
+      emitStatus('Sala ' + roomCode + ' (Local)', 'online');
+      return;
+    }
+
+    peer.on('open', function () {
+      if (mode !== 'host') return;
+      currentStatus = 'online';
+      emitStatus('Sala ' + roomCode + ' • Online (0 jog.)', 'online');
+    });
+
+    peer.on('connection', function (conn) {
+      if (mode !== 'host' || !conn) return;
+      conn.on('open', function () {
+        clientConns.set(conn.peer, conn);
+        emitStatus('Sala ' + roomCode + ' • ' + clientConns.size + ' conectado(s)', 'online');
+        if (typeof activeHandlers.getPayload === 'function') {
+          sendToConn(conn, { type: 'STATE_SYNC', payload: activeHandlers.getPayload() });
+        }
+      });
+      conn.on('data', function (msg) {
+        if (msg && typeof msg === 'object') {
+          handleIncomingMessage(msg, conn);
+        }
+      });
+      conn.on('close', function () {
+        clientConns.delete(conn.peer);
+        emitStatus('Sala ' + roomCode + ' • ' + clientConns.size + ' conectado(s)', 'online');
+      });
+      conn.on('error', function () {
+        clientConns.delete(conn.peer);
+        emitStatus('Sala ' + roomCode + ' • ' + clientConns.size + ' conectado(s)', 'online');
+      });
+    });
+
+    peer.on('error', function (err) {
+      if (mode !== 'host') return;
+      const errType = err && err.type ? String(err.type) : '';
+      if (errType === 'unavailable-id') {
+        currentStatus = 'error';
+        emitStatus('Código ' + roomCode + ' já em uso — troque o código', 'error');
+      } else {
+        currentStatus = 'error';
+        emitStatus('Erro P2P (' + (errType || 'rede') + ')', 'error');
+      }
+    });
+  }
+
+  function scheduleClientReconnect(targetPeerId) {
+    clearTimeout(reconnectTimer);
+    if (mode !== 'client') return;
+    reconnectTimer = setTimeout(function () {
+      if (mode !== 'client' || !peer || peer.destroyed) return;
+      openConnToHost(targetPeerId);
+    }, 3500);
+  }
+
+  function openConnToHost(targetPeerId) {
+    if (!peer || peer.destroyed || mode !== 'client') return;
+    try {
+      if (hostConn) {
+        try { hostConn.close(); } catch (_err) {}
+        hostConn = null;
+      }
+      const conn = peer.connect(targetPeerId, { reliable: true });
+      hostConn = conn;
+      conn.on('open', function () {
+        if (mode !== 'client') return;
+        currentStatus = 'online';
+        emitStatus('Conectado à sala ' + roomCode, 'online');
+        sendToConn(conn, { type: 'REQUEST_SYNC' });
+      });
+      conn.on('data', function (msg) {
+        if (msg && typeof msg === 'object') {
+          handleIncomingMessage(msg, conn);
+        }
+      });
+      conn.on('close', function () {
+        if (mode !== 'client') return;
+        currentStatus = 'connecting';
+        emitStatus('Reconectando à sala ' + roomCode + '...', 'connecting');
+        scheduleClientReconnect(targetPeerId);
+      });
+      conn.on('error', function () {
+        if (mode !== 'client') return;
+        scheduleClientReconnect(targetPeerId);
+      });
+    } catch (_err) {
+      scheduleClientReconnect(targetPeerId);
+    }
+  }
+
+  function connectClient(code, handlers) {
+    const clean = sanitizeRoomCode(code);
+    disconnect();
+    if (!clean) {
+      emitStatus('Informe o código da sala do Mestre.', 'offline');
+      return;
+    }
+    roomCode = setRoomCode(clean);
+    activeHandlers = handlers || {};
+    mode = 'client';
+    currentStatus = 'connecting';
+    setupBroadcastChannel(roomCode);
+    emitStatus('Conectando à sala ' + roomCode + '...', 'connecting');
+    postBc({ type: 'REQUEST_SYNC' });
+
+    if (typeof global.Peer !== 'function') {
+      emitStatus('Sala ' + roomCode + ' (Aguardando aba do Mestre)', 'connecting');
+      return;
+    }
+
+    const targetPeerId = PEER_PREFIX + roomCode.toLowerCase();
+    try {
+      peer = new global.Peer(undefined, { debug: 0 });
+    } catch (_err) {
+      emitStatus('Sala ' + roomCode + ' (Abas locais)', 'connecting');
+      return;
+    }
+
+    peer.on('open', function () {
+      if (mode !== 'client') return;
+      openConnToHost(targetPeerId);
+    });
+
+    peer.on('error', function (err) {
+      if (mode !== 'client') return;
+      const errType = err && err.type ? String(err.type) : '';
+      if (errType === 'peer-unavailable') {
+        currentStatus = 'connecting';
+        emitStatus('Aguardando Mestre abrir sala ' + roomCode + '...', 'connecting');
+        scheduleClientReconnect(targetPeerId);
+      } else {
+        currentStatus = 'error';
+        emitStatus('Falha ao conectar (' + (errType || 'rede') + ')', 'error');
+        scheduleClientReconnect(targetPeerId);
+      }
+    });
+  }
+
+  function broadcastState(payload) {
+    if (mode !== 'host') return;
+    const msg = { type: 'STATE_SYNC', payload: payload };
+    clientConns.forEach(function (conn) {
+      sendToConn(conn, msg);
+    });
+    postBc(msg);
+  }
+
+  function broadcastFxEvent(fxPayload) {
+    if (mode !== 'host') return;
+    const msg = { type: 'FX_EVENT', payload: fxPayload };
+    clientConns.forEach(function (conn) {
+      sendToConn(conn, msg);
+    });
+    postBc(msg);
+  }
+
+  function sendPlayerSync(payload) {
+    if (mode !== 'client') return;
+    const msg = { type: 'PLAYER_SYNC', payload: payload };
+    sendToConn(hostConn, msg);
+    postBc(msg);
+  }
+
+  function sendReactionChoice(payload) {
+    if (mode !== 'client') return;
+    const msg = { type: 'REACTION_CHOICE', payload: payload };
+    sendToConn(hostConn, msg);
+    postBc(msg);
+  }
+
+  function sendFxEvent(fxPayload) {
+    if (mode !== 'client') return;
+    const msg = { type: 'FX_EVENT', payload: fxPayload };
+    sendToConn(hostConn, msg);
+    postBc(msg);
+  }
+
+  function isConnectedClient() {
+    return mode === 'client' && ((hostConn && hostConn.open) || Boolean(bc));
+  }
+
+  function getStatus() {
+    return {
+      mode: mode,
+      status: currentStatus,
+      peersCount: mode === 'host' ? clientConns.size : (hostConn && hostConn.open ? 1 : 0),
+      roomCode: roomCode
+    };
+  }
+
+  global.RPGSync = {
+    sanitizeRoomCode: sanitizeRoomCode,
+    getOrCreateRoomCode: getOrCreateRoomCode,
+    setRoomCode: setRoomCode,
+    getUrlRoomCode: getUrlRoomCode,
+    buildInviteUrl: buildInviteUrl,
+    startHost: startHost,
+    connectClient: connectClient,
+    disconnect: disconnect,
+    broadcastState: broadcastState,
+    broadcastFxEvent: broadcastFxEvent,
+    sendPlayerSync: sendPlayerSync,
+    sendReactionChoice: sendReactionChoice,
+    sendFxEvent: sendFxEvent,
+    isConnectedClient: isConnectedClient,
+    getStatus: getStatus
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

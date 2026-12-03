@@ -4,8 +4,10 @@
   const DATA = window.RPGData;
   const DICE = window.RPGDice;
   const DICE3D = window.RPGDice3D;
+  const SYNC = window.RPGSync;
   const STORAGE_KEY = 'rpg_tracker_state_v6';
   const SESSION_KEY = 'rpg_tracker_session_v2';
+  const MASTER_PASSWORD = 'Luladroid13pingareactor';
 
   const els = {};
   let state = normalizeState(loadRawState());
@@ -22,6 +24,10 @@
   let fxDeferTimer = null;
   let activeFx3DStop = null;
   let pendingFloatPopups = {};
+  let isApplyingRemoteSync = false;
+  let activeRoomCode = SYNC ? (SYNC.getUrlRoomCode() || SYNC.getOrCreateRoomCode()) : 'MESA-RPG';
+  let lastSyncStatus = { mode: 'idle', status: 'offline', statusText: 'Offline', peersCount: 0, roomCode: activeRoomCode };
+  const seenFxIds = new Set();
 
   function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
@@ -53,9 +59,9 @@
 
     return {
       version: 4,
+      syncRev: 1,
       round: 1,
       colorScheme: 'light',
-      gmPassword: '',
       gmGridOpen: false,
       characters: roster,
       selectedId: firstChar ? firstChar.id : null,
@@ -106,8 +112,9 @@
       return def;
     }
     const merged = Object.assign({}, def, raw);
+    merged.syncRev = Number(raw.syncRev) || 1;
     merged.colorScheme = raw.colorScheme === 'dark' ? 'dark' : 'light';
-    merged.gmPassword = typeof raw.gmPassword === 'string' ? raw.gmPassword : '';
+    delete merged.gmPassword;
     merged.gmGridOpen = Boolean(raw.gmGridOpen);
     merged.theme = Object.assign({}, DATA.DEFAULT_THEME, raw.theme || {});
     merged.customIcons = Array.isArray(raw.customIcons) ? raw.customIcons : [];
@@ -130,6 +137,11 @@
       copy.subclasse = typeof copy.subclasse === 'string' ? copy.subclasse : '';
       copy.resistenciaFisica = Math.max(0, Number(copy.resistenciaFisica) || 0);
       copy.movimentosLentos = Boolean(copy.movimentosLentos);
+      copy.avatarSize = Math.max(56, Math.min(160, Number(copy.avatarSize) || 72));
+      copy.avatarZoom = Math.max(100, Math.min(220, Number(copy.avatarZoom) || 100));
+      copy.avatarPosX = Number.isFinite(Number(copy.avatarPosX)) ? Math.max(0, Math.min(100, Number(copy.avatarPosX))) : 50;
+      copy.avatarPosY = Number.isFinite(Number(copy.avatarPosY)) ? Math.max(0, Math.min(100, Number(copy.avatarPosY))) : 50;
+      copy.avatarFit = copy.avatarFit === 'contain' ? 'contain' : 'cover';
       copy.lastAbilityPeCost = Number.isFinite(copy.lastAbilityPeCost) ? copy.lastAbilityPeCost : null;
       if (typeof copy.manobrasMax === 'number') {
         copy.manobras = Math.max(0, Math.min(copy.manobrasMax, Number(copy.manobras ?? copy.manobrasMax)));
@@ -224,11 +236,172 @@
     } catch (_e) {}
   }
 
-  function saveState() {
+  function extractSharedState() {
+    return {
+      round: state.round,
+      characters: deepClone(state.characters),
+      activeTurnId: state.activeTurnId,
+      logs: deepClone(state.logs),
+      delayedAttacks: deepClone(state.delayedAttacks || []),
+      lastAttack: state.lastAttack ? deepClone(state.lastAttack) : null,
+      pendingDamage: state.pendingDamage ? deepClone(state.pendingDamage) : null,
+      theme: deepClone(state.theme),
+      customIcons: deepClone(state.customIcons || []),
+      autoApplyDamage: Boolean(state.autoApplyDamage),
+      animationsEnabled: Boolean(state.animationsEnabled),
+      reactionPopupEnabled: Boolean(state.reactionPopupEnabled),
+      syncRev: Number(state.syncRev) || 1
+    };
+  }
+
+  function buildSyncPayload() {
+    return {
+      shared: extractSharedState(),
+      pendingReaction: pendingIncomingAttack ? deepClone(pendingIncomingAttack) : null
+    };
+  }
+
+  function refreshReactionModalAfterSync() {
+    if (!els.modalDefenseReaction) return;
+    if (!pendingIncomingAttack || !pendingIncomingAttack.targetIdsQueue || pendingIncomingAttack.targetIdsQueue.length === 0) {
+      els.modalDefenseReaction.hidden = true;
+      return;
+    }
+    if (isPlayerView()) {
+      const nextDef = getChar(pendingIncomingAttack.targetIdsQueue[0]);
+      if (nextDef && isOwnedBySessionPlayer(nextDef)) {
+        openNextReactionPopup();
+      } else {
+        els.modalDefenseReaction.hidden = true;
+      }
+      return;
+    }
+    openNextReactionPopup();
+  }
+
+  function applySharedState(remoteShared, remotePendingReaction) {
+    if (!remoteShared || !Array.isArray(remoteShared.characters)) return;
+    isApplyingRemoteSync = true;
+    try {
+      const merged = normalizeState(Object.assign({}, state, remoteShared, {
+        colorScheme: state.colorScheme,
+        selectedId: state.selectedId,
+        selectedAbilityId: state.selectedAbilityId,
+        targetId: state.targetId,
+        targetIds: state.targetIds,
+        selectedRollAttr: state.selectedRollAttr,
+        skillBonus: state.skillBonus,
+        hudTab: state.hudTab,
+        rollMode: state.rollMode,
+        useSoulD4: state.useSoulD4,
+        zombarReiMode: state.zombarReiMode,
+        gmGridOpen: state.gmGridOpen
+      }));
+      state = merged;
+      pendingIncomingAttack = remotePendingReaction ? deepClone(remotePendingReaction) : null;
+      saveState({ localOnly: true });
+      refreshReactionModalAfterSync();
+      renderAll();
+    } finally {
+      isApplyingRemoteSync = false;
+    }
+  }
+
+  function updateSyncStatusUi(info) {
+    if (info) lastSyncStatus = info;
+    const st = lastSyncStatus.status || 'offline';
+    const cls = st === 'online' ? 'is-online' : (st === 'connecting' ? 'is-connecting' : (st === 'error' ? 'is-error' : 'is-offline'));
+    if (els.syncStatusPill) {
+      els.syncStatusPill.className = 'sync-status-pill ' + cls;
+      els.syncStatusPill.textContent = lastSyncStatus.statusText || (st === 'online' ? ('Sala ' + activeRoomCode) : 'Offline');
+    }
+    if (els.loginSyncStatus) {
+      els.loginSyncStatus.className = 'sync-status-hint ' + cls;
+      els.loginSyncStatus.textContent = lastSyncStatus.statusText || 'Aguardando código da sala do Mestre...';
+    }
+  }
+
+  function handleIncomingFxEvent(ev) {
+    if (!ev || !ev.id || seenFxIds.has(ev.id)) return;
+    seenFxIds.add(ev.id);
+    if (seenFxIds.size > 150) seenFxIds.clear();
+    playEffect3D(ev.kind, ev.amount, ev.targetName, true);
+  }
+
+  function startHostSync(code) {
+    if (!SYNC) return;
+    activeRoomCode = SYNC.setRoomCode(code || activeRoomCode);
+    SYNC.startHost(activeRoomCode, {
+      getPayload: function () { return buildSyncPayload(); },
+      onPlayerSync: function (payload) {
+        if (!payload || !payload.shared) return;
+        applySharedState(payload.shared, payload.pendingReaction);
+        SYNC.broadcastState(buildSyncPayload());
+      },
+      onReactionChoice: function (msg) {
+        if (!msg || !pendingIncomingAttack || pendingIncomingAttack.targetIdsQueue.length === 0) return;
+        if (msg.defenderId && pendingIncomingAttack.targetIdsQueue[0] !== msg.defenderId) return;
+        resolveDefenseReaction(msg.choice || 'skip', false, { useSpecialBlock: msg.useSpecialBlock });
+      },
+      onFxEvent: function (ev) {
+        handleIncomingFxEvent(ev);
+      },
+      onStatus: function (info) {
+        updateSyncStatusUi(info);
+      }
+    });
+  }
+
+  function connectAsPlayer(code) {
+    if (!SYNC) return;
+    const clean = SYNC.sanitizeRoomCode(code);
+    if (!clean) {
+      updateSyncStatusUi({ mode: 'idle', status: 'offline', statusText: 'Informe o código da sala do Mestre.' });
+      return;
+    }
+    activeRoomCode = SYNC.setRoomCode(clean);
+    if (els.loginPlayerRoomCode && els.loginPlayerRoomCode.value !== activeRoomCode) {
+      els.loginPlayerRoomCode.value = activeRoomCode;
+    }
+    SYNC.connectClient(activeRoomCode, {
+      onStateSync: function (payload) {
+        if (!payload || !payload.shared) return;
+        applySharedState(payload.shared, payload.pendingReaction);
+      },
+      onFxEvent: function (ev) {
+        handleIncomingFxEvent(ev);
+      },
+      onStatus: function (info) {
+        updateSyncStatusUi(info);
+      }
+    });
+  }
+
+  function startSyncForSession() {
+    if (!SYNC || !session.loggedIn) return;
+    if (session.role === 'gm') {
+      startHostSync(activeRoomCode);
+    } else if (session.role === 'player') {
+      connectAsPlayer(activeRoomCode);
+    }
+  }
+
+  function saveState(opts) {
+    const localOnly = Boolean(opts && opts.localOnly);
+    if (!isApplyingRemoteSync && !localOnly) {
+      state.syncRev = (Number(state.syncRev) || 0) + 1;
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (err) {
       showToast('Aviso: limite de armazenamento atingido (' + err.message + ').', true);
+    }
+    if (!isApplyingRemoteSync && !localOnly && SYNC && session.loggedIn) {
+      if (session.role === 'gm') {
+        SYNC.broadcastState(buildSyncPayload());
+      } else if (session.role === 'player') {
+        SYNC.sendPlayerSync(buildSyncPayload());
+      }
     }
   }
 
@@ -402,10 +575,16 @@
     return 'Crítico';
   }
 
-  function renderAvatarHtml(char) {
+  function renderAvatarHtml(char, overridePhoto) {
     if (!char) return '';
     if ((char.avatarType === 'upload' || char.avatarType === 'url') && char.avatarValue) {
-      return '<img src="' + escapeHtml(char.avatarValue) + '" alt="' + escapeHtml(char.nome) + '" />';
+      const cfg = overridePhoto || char;
+      const fit = cfg.avatarFit === 'contain' ? 'contain' : 'cover';
+      const posX = Number.isFinite(Number(cfg.avatarPosX)) ? Math.max(0, Math.min(100, Number(cfg.avatarPosX))) : 50;
+      const posY = Number.isFinite(Number(cfg.avatarPosY)) ? Math.max(0, Math.min(100, Number(cfg.avatarPosY))) : 50;
+      const zoom = Math.max(100, Math.min(220, Number(cfg.avatarZoom) || 100)) / 100;
+      const style = 'object-fit:' + fit + ';object-position:' + posX + '% ' + posY + '%;transform-origin:' + posX + '% ' + posY + '%;transform:scale(' + zoom.toFixed(2) + ');';
+      return '<img src="' + escapeHtml(char.avatarValue) + '" alt="' + escapeHtml(char.nome) + '" style="' + style + '" />';
     }
     const preset = DATA.AVATAR_PRESETS[char.avatarValue] || DATA.AVATAR_PRESETS.suporte;
     return preset.svg;
@@ -610,7 +789,7 @@
   function toggleColorScheme(nextScheme) {
     state.colorScheme = nextScheme || (state.colorScheme === 'dark' ? 'light' : 'dark');
     applyTheme(state.theme);
-    saveState();
+    saveState({ localOnly: true });
   }
 
   function syncThemeInputs() {
@@ -621,7 +800,6 @@
     els.colorSapphire.value = t.sapphire;
     els.colorAmethyst.value = t.amethyst;
     els.colorEmerald.value = t.emerald;
-    if (els.cfgGmPassword) els.cfgGmPassword.value = state.gmPassword || '';
   }
 
   // ---------- ANIMATED 3D DICE & ABILITY FX ----------
@@ -714,7 +892,13 @@
     }
   }
 
-  function playEffect3D(kind, amount, targetName) {
+  function playEffect3D(kind, amount, targetName, fromRemote) {
+    if (!fromRemote && SYNC && session.loggedIn) {
+      const fxPayload = { id: uid('fx'), kind: kind, amount: amount, targetName: targetName };
+      seenFxIds.add(fxPayload.id);
+      if (session.role === 'gm') SYNC.broadcastFxEvent(fxPayload);
+      else if (session.role === 'player') SYNC.sendFxEvent(fxPayload);
+    }
     if (!state.animationsEnabled || !els.fxStage || !DICE3D || typeof DICE3D.startEffect3D !== 'function') return;
     dismissFxStage();
 
@@ -769,12 +953,12 @@
     const ids = [
       'fxStage', 'diceAnimOverlay',
       'loginScreen', 'btnLoginThemeToggle', 'loginTabSwitch',
-      'loginGmPanel', 'loginGmPassword', 'loginGmHint', 'btnLoginGm',
-      'loginPlayerPanel', 'loginPlayerList',
+      'loginGmPanel', 'loginGmRoomCode', 'loginGmPassword', 'loginGmHint', 'btnLoginGm',
+      'loginPlayerPanel', 'loginPlayerRoomCode', 'btnConnectRoom', 'loginSyncStatus', 'loginPlayerList',
       'appShell',
       'roundBadge', 'popcornProgress', 'turnStatusText', 'initiativeStrip',
       'btnRollInitiative', 'btnResetRound', 'btnToggleGmGrid', 'btnOpenMasterConfig',
-      'btnOpenClasses', 'btnOpenRules', 'btnToggleLightDark', 'sessionBadge', 'btnLogout',
+      'btnOpenClasses', 'btnOpenRules', 'btnToggleLightDark', 'syncStatusPill', 'btnCopyInviteLink', 'sessionBadge', 'btnLogout',
       'partyGroupList', 'enemyGroupList', 'btnAddPlayer', 'btnAddEnemy',
       'gmOverviewPanel', 'btnCloseGmGrid', 'gmOverviewGrid',
       'emptyWorkspaceState', 'btnEmptyAddPlayer', 'btnEmptyAddEnemy', 'btnEmptyImport', 'btnEmptyLoadSample',
@@ -803,7 +987,6 @@
       'modalMasterConfig', 'cfgThemeModeSwitch', 'themePresetsGrid',
       'colorAccent', 'colorCrimson', 'colorSapphire', 'colorAmethyst', 'colorEmerald', 'btnResetTheme',
       'customIconName', 'customIconFile', 'btnUploadCustomIcon', 'customIconsGrid', 'builtinIconsGrid',
-      'cfgGmPassword', 'btnSaveGmPassword',
       'btnExportJson', 'btnImportJson', 'btnLoadSampleAbel', 'btnResetDefault', 'importFileInput',
       'modalCharacter', 'modalCharTitle', 'characterForm', 'charPortraitPreview',
       'charNome', 'charTipo', 'charClasse', 'btnAutoCalcClass', 'charOrigem',
@@ -823,6 +1006,10 @@
       'btnReactDodge', 'reactDodgeDesc', 'btnReactDefend', 'reactDefendDesc',
       'btnReactCounter', 'reactCounterDesc', 'reactSpecialBlockWrap', 'chkUseSpecialBlock', 'reactSpecialBlockText',
       'reactionNoPipHint', 'btnReactSkip', 'reactSkipDesc',
+      'btnAdjustPhotoSize', 'modalPhotoAdjust', 'photoAdjustPreviewFrame', 'photoSizePresets',
+      'photoSizeRange', 'photoSizeValue', 'photoZoomRange', 'photoZoomValue',
+      'photoPosXRange', 'photoPosXValue', 'photoPosYRange', 'photoPosYValue',
+      'photoFitSelect', 'btnResetPhotoAdjust', 'btnSavePhotoAdjust',
       'toastContainer'
     ];
     ids.forEach(function (id) {
@@ -875,9 +1062,14 @@
     els.loginGmPanel.hidden = loginTab !== 'gm';
     els.loginPlayerPanel.hidden = loginTab !== 'player';
 
-    els.loginGmHint.textContent = state.gmPassword
-      ? 'Digite a senha do Mestre para acessar todas as configurações e cartões da mesa.'
-      : 'Primeiro acesso: digite uma senha para protegê-lo ou deixe vazio para entrar livremente como Mestre.';
+    els.loginGmHint.textContent = 'Digite a senha do Mestre para gerenciar a mesa e conectar os jogadores em tempo real.';
+    if (els.loginGmRoomCode && !els.loginGmRoomCode.value) {
+      els.loginGmRoomCode.value = activeRoomCode;
+    }
+    if (els.loginPlayerRoomCode && !els.loginPlayerRoomCode.value) {
+      els.loginPlayerRoomCode.value = activeRoomCode;
+    }
+    updateSyncStatusUi();
 
     const players = state.characters.filter(function (c) { return c.tipo !== 'enemy'; });
     els.loginPlayerList.innerHTML = players.length
@@ -1015,6 +1207,7 @@
       ? ('Estado: ' + getEnemyQualitativeStatus(c))
       : (c.classe + ' • DEF ' + effDef);
 
+    const railPortraitPx = Math.max(44, Math.min(64, Math.round(44 + (((Number(c.avatarSize) || 72) - 72) * 0.22))));
     return (
       '<div class="party-card' +
       (isSelected ? ' is-selected' : '') +
@@ -1023,7 +1216,7 @@
       (c.vida <= 0 ? ' is-dead' : '') +
       '" data-select-char="' + escapeHtml(c.id) + '">' +
         popupHtml +
-        '<div class="party-card-portrait">' +
+        '<div class="party-card-portrait" style="width:' + railPortraitPx + 'px;height:' + railPortraitPx + 'px;">' +
           renderAvatarHtml(c) +
           '<div class="party-card-hp-overlay">' + escapeHtml(hpText) + '</div>' +
         '</div>' +
@@ -1093,6 +1286,12 @@
 
   function renderCharacterSheet(char) {
     els.sheetPortrait.innerHTML = renderAvatarHtml(char);
+    if (els.sheetPortrait.parentElement) {
+      els.sheetPortrait.parentElement.style.setProperty('--portrait-size', Math.max(56, Math.min(160, Number(char.avatarSize) || 72)) + 'px');
+    }
+    if (els.btnAdjustPhotoSize) {
+      els.btnAdjustPhotoSize.hidden = isPlayerView() && !isOwnedBySessionPlayer(char);
+    }
     els.sheetName.textContent = char.nome;
     els.sheetClassBadge.textContent = char.subclasse ? (char.subclasse + ' (' + char.classe + ')') : char.classe;
     els.sheetOrigin.textContent = char.origem || '—';
@@ -2025,6 +2224,10 @@
       openNextReactionPopup();
       return;
     }
+    if (isPlayerView() && !isOwnedBySessionPlayer(defender)) {
+      if (els.modalDefenseReaction) els.modalDefenseReaction.hidden = true;
+      return;
+    }
 
     const defEffective = getEffectiveDefense(defender);
     const prof = getProficiencyBonus(defender);
@@ -2093,7 +2296,7 @@
     els.modalDefenseReaction.hidden = false;
   }
 
-  function resolveDefenseReaction(choice, silentAdvance) {
+  function resolveDefenseReaction(choice, silentAdvance, opts) {
     const ctx = pendingIncomingAttack;
     if (!ctx || ctx.targetIdsQueue.length === 0) return;
 
@@ -2149,7 +2352,10 @@
     } else if (picked === 'defend') {
       defender.acoes.reacao -= 1;
       hit = atkRes.isNat20 || (!atkRes.isNat1 && atkRes.total >= defBase);
-      const specialBlock = (!els.reactSpecialBlockWrap.hidden && els.chkUseSpecialBlock && els.chkUseSpecialBlock.checked)
+      const allowSpecial = (opts && typeof opts.useSpecialBlock === 'boolean')
+        ? opts.useSpecialBlock
+        : (!els.reactSpecialBlockWrap.hidden && els.chkUseSpecialBlock && els.chkUseSpecialBlock.checked);
+      const specialBlock = allowSpecial
         ? getDefenderBlockProfile(defender)
         : null;
 
@@ -3153,6 +3359,58 @@
     renderAll();
   }
 
+  // ---------- PHOTO SIZE & FRAMING ADJUST MODAL ----------
+  function getDraftPhotoConfig() {
+    return {
+      avatarSize: Math.max(56, Math.min(160, Number(els.photoSizeRange ? els.photoSizeRange.value : 72) || 72)),
+      avatarZoom: Math.max(100, Math.min(220, Number(els.photoZoomRange ? els.photoZoomRange.value : 100) || 100)),
+      avatarPosX: Number.isFinite(Number(els.photoPosXRange ? els.photoPosXRange.value : 50)) ? Number(els.photoPosXRange.value) : 50,
+      avatarPosY: Number.isFinite(Number(els.photoPosYRange ? els.photoPosYRange.value : 50)) ? Number(els.photoPosYRange.value) : 50,
+      avatarFit: els.photoFitSelect && els.photoFitSelect.value === 'contain' ? 'contain' : 'cover'
+    };
+  }
+
+  function updatePhotoAdjustPreview() {
+    const ch = getSelectedChar();
+    if (!ch || !els.photoAdjustPreviewFrame) return;
+    const cfg = getDraftPhotoConfig();
+    if (els.photoSizeValue) els.photoSizeValue.textContent = cfg.avatarSize + 'px';
+    if (els.photoZoomValue) els.photoZoomValue.textContent = cfg.avatarZoom + '%';
+    if (els.photoPosXValue) els.photoPosXValue.textContent = cfg.avatarPosX + '%';
+    if (els.photoPosYValue) els.photoPosYValue.textContent = cfg.avatarPosY + '%';
+    els.photoAdjustPreviewFrame.style.setProperty('--preview-size', cfg.avatarSize + 'px');
+    els.photoAdjustPreviewFrame.innerHTML = renderAvatarHtml(ch, cfg);
+  }
+
+  function openPhotoAdjustModal() {
+    const ch = getSelectedChar();
+    if (!ch || !els.modalPhotoAdjust) return;
+    if (isPlayerView() && !isOwnedBySessionPlayer(ch)) return;
+    if (els.photoSizeRange) els.photoSizeRange.value = String(ch.avatarSize || 72);
+    if (els.photoZoomRange) els.photoZoomRange.value = String(ch.avatarZoom || 100);
+    if (els.photoPosXRange) els.photoPosXRange.value = String(Number.isFinite(Number(ch.avatarPosX)) ? ch.avatarPosX : 50);
+    if (els.photoPosYRange) els.photoPosYRange.value = String(Number.isFinite(Number(ch.avatarPosY)) ? ch.avatarPosY : 50);
+    if (els.photoFitSelect) els.photoFitSelect.value = ch.avatarFit === 'contain' ? 'contain' : 'cover';
+    updatePhotoAdjustPreview();
+    els.modalPhotoAdjust.hidden = false;
+  }
+
+  function savePhotoAdjust() {
+    const ch = getSelectedChar();
+    if (!ch) return;
+    if (isPlayerView() && !isOwnedBySessionPlayer(ch)) return;
+    const cfg = getDraftPhotoConfig();
+    ch.avatarSize = cfg.avatarSize;
+    ch.avatarZoom = cfg.avatarZoom;
+    ch.avatarPosX = cfg.avatarPosX;
+    ch.avatarPosY = cfg.avatarPosY;
+    ch.avatarFit = cfg.avatarFit;
+    if (els.modalPhotoAdjust) els.modalPhotoAdjust.hidden = true;
+    saveState();
+    renderAll();
+    showToast('Tamanho da foto atualizado (' + cfg.avatarSize + 'px)!');
+  }
+
   // ---------- CHARACTER CRUD MODAL ----------
   function updateCharPortraitPreview() {
     if (!els.charPortraitPreview) return;
@@ -3334,6 +3592,11 @@
       origem: els.charOrigem.value.trim(),
       avatarType: avType,
       avatarValue: avValue,
+      avatarSize: existing ? (Number(existing.avatarSize) || 72) : 72,
+      avatarZoom: existing ? (Number(existing.avatarZoom) || 100) : 100,
+      avatarPosX: existing && Number.isFinite(Number(existing.avatarPosX)) ? Number(existing.avatarPosX) : 50,
+      avatarPosY: existing && Number.isFinite(Number(existing.avatarPosY)) ? Number(existing.avatarPosY) : 50,
+      avatarFit: existing && existing.avatarFit === 'contain' ? 'contain' : 'cover',
       vida: existing ? Math.min(vidaMax, existing.vida) : vidaMax,
       vidaMax: vidaMax,
       espirito: existing ? Math.min(espiritoMax, existing.espirito) : espiritoMax,
@@ -3416,19 +3679,18 @@
 
     els.btnLoginGm.addEventListener('click', function () {
       const entered = (els.loginGmPassword.value || '').trim();
-      if (!state.gmPassword) {
-        if (entered) {
-          state.gmPassword = entered;
-          saveState();
-          showToast('Senha do Mestre salva!');
-        }
-      } else if (entered !== state.gmPassword) {
+      if (entered !== MASTER_PASSWORD) {
         showToast('Senha do Mestre incorreta.', true);
         return;
+      }
+      const typedRoom = els.loginGmRoomCode ? els.loginGmRoomCode.value : '';
+      if (SYNC) {
+        activeRoomCode = SYNC.setRoomCode(typedRoom || activeRoomCode);
       }
       els.loginGmPassword.value = '';
       session = { loggedIn: true, role: 'gm', playerCharId: null };
       saveSession();
+      startHostSync(activeRoomCode);
       renderAll();
     });
 
@@ -3439,19 +3701,63 @@
       }
     });
 
+    if (els.btnConnectRoom) {
+      els.btnConnectRoom.addEventListener('click', function () {
+        const typedRoom = els.loginPlayerRoomCode ? els.loginPlayerRoomCode.value : activeRoomCode;
+        connectAsPlayer(typedRoom);
+      });
+    }
+
+    if (els.loginPlayerRoomCode) {
+      els.loginPlayerRoomCode.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          connectAsPlayer(els.loginPlayerRoomCode.value);
+        }
+      });
+    }
+
     els.loginPlayerList.addEventListener('click', function (e) {
       const card = e.target.closest('[data-login-player]');
       if (!card) return;
       session = { loggedIn: true, role: 'player', playerCharId: card.dataset.loginPlayer };
       saveSession();
+      if (SYNC && (!SYNC.isConnectedClient() || SYNC.getStatus().roomCode !== activeRoomCode)) {
+        connectAsPlayer((els.loginPlayerRoomCode && els.loginPlayerRoomCode.value) || activeRoomCode);
+      }
       renderAll();
     });
 
     els.btnLogout.addEventListener('click', function () {
       session = { loggedIn: false, role: null, playerCharId: null };
       saveSession();
+      if (SYNC) {
+        const urlRoom = SYNC.getUrlRoomCode();
+        if (urlRoom) {
+          loginTab = 'player';
+          connectAsPlayer(urlRoom);
+        } else {
+          SYNC.disconnect();
+        }
+      }
       renderAll();
     });
+
+    if (els.btnCopyInviteLink) {
+      els.btnCopyInviteLink.addEventListener('click', function () {
+        if (!SYNC) return;
+        const inviteUrl = SYNC.buildInviteUrl(activeRoomCode);
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(inviteUrl).then(function () {
+            showToast('Link da sala ' + activeRoomCode + ' copiado! Envie aos jogadores.');
+          }).catch(function () {
+            prompt('Copie o link da sala ' + activeRoomCode + ':', inviteUrl);
+          });
+        } else {
+          prompt('Copie o link da sala ' + activeRoomCode + ':', inviteUrl);
+        }
+      });
+    }
 
     // Top bar actions
     els.btnRollInitiative.addEventListener('click', rollAllInitiative);
@@ -3563,12 +3869,6 @@
       showToast('Cores padrão restauradas.');
     });
 
-    els.btnSaveGmPassword.addEventListener('click', function () {
-      state.gmPassword = (els.cfgGmPassword.value || '').trim();
-      saveState();
-      showToast(state.gmPassword ? 'Senha do Mestre atualizada!' : 'Senha do Mestre removida.');
-    });
-
     els.btnUploadCustomIcon.addEventListener('click', function () {
       const file = els.customIconFile.files && els.customIconFile.files[0];
       const name = (els.customIconName.value || '').trim() || (file ? file.name.replace(/\.[^.]+$/, '') : 'Ícone');
@@ -3627,10 +3927,8 @@
 
     els.btnResetDefault.addEventListener('click', function () {
       if (!confirm('Limpar todos os personagens e dados da mesa?')) return;
-      const keepPwd = state.gmPassword;
       const keepScheme = state.colorScheme;
       state = createDefaultState();
-      state.gmPassword = keepPwd;
       state.colorScheme = keepScheme;
       saveState();
       renderAll();
@@ -3869,10 +4167,24 @@
       els.chkReactionPopup.addEventListener('change', function () { state.reactionPopupEnabled = els.chkReactionPopup.checked; saveState(); });
     }
 
-    if (els.btnReactDodge) els.btnReactDodge.addEventListener('click', function () { resolveDefenseReaction('dodge'); });
-    if (els.btnReactDefend) els.btnReactDefend.addEventListener('click', function () { resolveDefenseReaction('defend'); });
-    if (els.btnReactCounter) els.btnReactCounter.addEventListener('click', function () { resolveDefenseReaction('counter'); });
-    if (els.btnReactSkip) els.btnReactSkip.addEventListener('click', function () { resolveDefenseReaction('skip'); });
+    function handleDefenseReactionClick(choice) {
+      if (isPlayerView() && SYNC && SYNC.isConnectedClient() && pendingIncomingAttack && pendingIncomingAttack.targetIdsQueue.length > 0) {
+        SYNC.sendReactionChoice({
+          choice: choice,
+          useSpecialBlock: Boolean(els.chkUseSpecialBlock && els.chkUseSpecialBlock.checked),
+          defenderId: pendingIncomingAttack.targetIdsQueue[0]
+        });
+        if (els.modalDefenseReaction) els.modalDefenseReaction.hidden = true;
+        showToast('Reação enviada ao Mestre!');
+        return;
+      }
+      resolveDefenseReaction(choice);
+    }
+
+    if (els.btnReactDodge) els.btnReactDodge.addEventListener('click', function () { handleDefenseReactionClick('dodge'); });
+    if (els.btnReactDefend) els.btnReactDefend.addEventListener('click', function () { handleDefenseReactionClick('defend'); });
+    if (els.btnReactCounter) els.btnReactCounter.addEventListener('click', function () { handleDefenseReactionClick('counter'); });
+    if (els.btnReactSkip) els.btnReactSkip.addEventListener('click', function () { handleDefenseReactionClick('skip'); });
 
     els.selectedAbilityCard.addEventListener('click', function (e) {
       const aoeBtn = e.target.closest('[data-select-aoe-targets]');
@@ -4258,6 +4570,36 @@
       renderAll();
     });
 
+    if (els.btnAdjustPhotoSize) {
+      els.btnAdjustPhotoSize.addEventListener('click', openPhotoAdjustModal);
+    }
+    if (els.photoSizePresets) {
+      els.photoSizePresets.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-photo-size]');
+        if (!btn || !els.photoSizeRange) return;
+        els.photoSizeRange.value = btn.dataset.photoSize;
+        updatePhotoAdjustPreview();
+      });
+    }
+    [els.photoSizeRange, els.photoZoomRange, els.photoPosXRange, els.photoPosYRange, els.photoFitSelect].forEach(function (ctrl) {
+      if (!ctrl) return;
+      ctrl.addEventListener('input', updatePhotoAdjustPreview);
+      ctrl.addEventListener('change', updatePhotoAdjustPreview);
+    });
+    if (els.btnResetPhotoAdjust) {
+      els.btnResetPhotoAdjust.addEventListener('click', function () {
+        if (els.photoSizeRange) els.photoSizeRange.value = '72';
+        if (els.photoZoomRange) els.photoZoomRange.value = '100';
+        if (els.photoPosXRange) els.photoPosXRange.value = '50';
+        if (els.photoPosYRange) els.photoPosYRange.value = '50';
+        if (els.photoFitSelect) els.photoFitSelect.value = 'cover';
+        updatePhotoAdjustPreview();
+      });
+    }
+    if (els.btnSavePhotoAdjust) {
+      els.btnSavePhotoAdjust.addEventListener('click', savePhotoAdjust);
+    }
+
     els.btnCritExtraDie.addEventListener('click', handleCritExtraDie);
     els.btnCritApplyLesion.addEventListener('click', handleCritApplyLesion);
     els.btnCritAdjacent.addEventListener('click', handleCritAdjacent);
@@ -4267,6 +4609,19 @@
     cacheElements();
     populateStaticSelects();
     bindEvents();
+    if (SYNC) {
+      const urlCode = SYNC.getUrlRoomCode();
+      if (urlCode) {
+        activeRoomCode = SYNC.setRoomCode(urlCode);
+        if (!session.loggedIn) {
+          loginTab = 'player';
+          connectAsPlayer(activeRoomCode);
+        }
+      }
+      if (session.loggedIn) {
+        startSyncForSession();
+      }
+    }
     renderAll();
   }
 

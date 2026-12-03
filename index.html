@@ -37,11 +37,15 @@
       <!-- MASTER LOGIN -->
       <div id="loginGmPanel" class="login-panel">
         <p id="loginGmHint" class="login-hint">
-          Acesso completo a todas as configurações, fichas de jogadores, inimigos e controles da mesa.
+          Digite a senha do Mestre para acessar todas as configurações e abrir a sala em tempo real para os jogadores.
         </p>
         <div class="field-group">
+          <label for="loginGmRoomCode">Código da Sala (Conexão c/ Jogadores)</label>
+          <input id="loginGmRoomCode" type="text" placeholder="Ex: MESA-7K3P" maxlength="24" />
+        </div>
+        <div class="field-group">
           <label for="loginGmPassword">Senha do Mestre</label>
-          <input id="loginGmPassword" type="password" placeholder="Defina uma senha ou deixe vazio para entrar livre..." autocomplete="current-password" />
+          <input id="loginGmPassword" type="password" placeholder="Digite a senha do Mestre..." autocomplete="current-password" />
         </div>
         <button id="btnLoginGm" type="button" class="btn-primary btn-block">
           Entrar como Mestre
@@ -51,8 +55,16 @@
       <!-- PLAYER LOGIN -->
       <div id="loginPlayerPanel" class="login-panel" hidden>
         <p class="login-hint">
-          Escolha o cartão criado pelo Mestre para entrar. Você verá apenas suas próprias fichas e criaturas vinculadas.
+          Conecte-se à sala do Mestre e escolha o cartão da sua ficha. Alterações e reações sincronizam em tempo real.
         </p>
+        <div class="field-group">
+          <label for="loginPlayerRoomCode">Código da Sala do Mestre</label>
+          <div class="input-with-btn">
+            <input id="loginPlayerRoomCode" type="text" placeholder="Cole o código ou abra o link do Mestre" maxlength="24" />
+            <button id="btnConnectRoom" type="button" class="btn-secondary btn-sm">Conectar</button>
+          </div>
+          <span id="loginSyncStatus" class="sync-status-hint">Aguardando código da sala do Mestre...</span>
+        </div>
         <div id="loginPlayerList" class="login-player-list"></div>
       </div>
     </div>
@@ -94,6 +106,8 @@
         <button id="btnOpenClasses" class="btn-ghost btn-sm">Classes</button>
         <button id="btnOpenRules" class="btn-ghost btn-sm">Regras</button>
         <button id="btnToggleLightDark" class="btn-ghost btn-sm" title="Alternar Claro / Escuro">Escuro</button>
+        <span id="syncStatusPill" class="sync-status-pill is-offline" title="Status da conexão em tempo real">Offline</span>
+        <button id="btnCopyInviteLink" class="btn-secondary btn-sm" title="Copiar link de convite para os jogadores" data-gm-only="true">Convidar</button>
         <span id="sessionBadge" class="session-badge">Mestre</span>
         <button id="btnLogout" class="btn-ghost btn-sm btn-danger-subtle" title="Voltar à tela de login">Sair</button>
       </div>
@@ -156,12 +170,17 @@
           <section class="sheet-column surface-card" aria-label="Ficha do Personagem">
             <div class="sheet-header">
               <div class="sheet-identity">
-                <div class="sheet-portrait-wrap">
-                  <div id="sheetPortrait" class="sheet-portrait-frame"></div>
-                  <button id="btnQuickPortraitUpload" type="button" class="portrait-upload-overlay" title="Alterar imagem de perfil" data-gm-only="true">
-                    Foto
+                <div class="sheet-portrait-col">
+                  <div class="sheet-portrait-wrap">
+                    <div id="sheetPortrait" class="sheet-portrait-frame"></div>
+                    <button id="btnQuickPortraitUpload" type="button" class="portrait-upload-overlay" title="Alterar imagem de perfil" data-gm-only="true">
+                      Foto
+                    </button>
+                    <input id="quickPortraitInput" type="file" accept="image/*" hidden />
+                  </div>
+                  <button id="btnAdjustPhotoSize" type="button" class="btn-mini btn-photo-adjust" title="Ajustar tamanho e enquadramento da foto">
+                    Ajustar Foto
                   </button>
-                  <input id="quickPortraitInput" type="file" accept="image/*" hidden />
                 </div>
                 <div class="sheet-title-block">
                   <div class="sheet-name-row">
@@ -552,10 +571,7 @@
         <div id="builtinIconsGrid" class="icons-gallery-grid"></div>
 
         <div class="form-section-title">Segurança do Mestre (Login)</div>
-        <div class="input-with-btn">
-          <input id="cfgGmPassword" type="password" placeholder="Nova senha do Mestre (vazio remove a senha)" />
-          <button id="btnSaveGmPassword" type="button" class="btn-primary btn-sm">Salvar Senha</button>
-        </div>
+        <p class="subtle-hint">A senha de acesso do Mestre está protegida e travada diretamente no sistema.</p>
 
         <div class="form-section-title">Dados da Mesa</div>
         <div class="config-data-actions">
@@ -1011,11 +1027,83 @@
     </div>
   </div>
 
+  <!-- MODAL: PHOTO SIZE & FRAMING ADJUSTMENT -->
+  <div id="modalPhotoAdjust" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-md surface-card">
+      <div class="modal-header">
+        <h3>Ajustar Tamanho da Foto</h3>
+        <button type="button" class="modal-close" data-close-modal="modalPhotoAdjust">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="photo-adjust-stage">
+          <div id="photoAdjustPreviewFrame" class="photo-adjust-preview-frame"></div>
+        </div>
+
+        <div id="photoSizePresets" class="photo-size-presets">
+          <button type="button" class="btn-mini" data-photo-size="64">Pequena (64px)</button>
+          <button type="button" class="btn-mini" data-photo-size="80">Padrão (80px)</button>
+          <button type="button" class="btn-mini" data-photo-size="116">Grande (116px)</button>
+          <button type="button" class="btn-mini" data-photo-size="148">Destaque (148px)</button>
+        </div>
+
+        <div class="photo-slider-grid">
+          <div class="photo-slider-row">
+            <div class="photo-slider-head">
+              <label for="photoSizeRange">Tamanho da Moldura</label>
+              <strong id="photoSizeValue">72px</strong>
+            </div>
+            <input id="photoSizeRange" type="range" min="56" max="160" step="4" value="72" />
+          </div>
+
+          <div class="photo-slider-row">
+            <div class="photo-slider-head">
+              <label for="photoZoomRange">Zoom da Imagem</label>
+              <strong id="photoZoomValue">100%</strong>
+            </div>
+            <input id="photoZoomRange" type="range" min="100" max="220" step="5" value="100" />
+          </div>
+
+          <div class="photo-slider-row">
+            <div class="photo-slider-head">
+              <label for="photoPosXRange">Posição Horizontal (X)</label>
+              <strong id="photoPosXValue">50%</strong>
+            </div>
+            <input id="photoPosXRange" type="range" min="0" max="100" step="2" value="50" />
+          </div>
+
+          <div class="photo-slider-row">
+            <div class="photo-slider-head">
+              <label for="photoPosYRange">Posição Vertical (Y)</label>
+              <strong id="photoPosYValue">50%</strong>
+            </div>
+            <input id="photoPosYRange" type="range" min="0" max="100" step="2" value="50" />
+          </div>
+
+          <div class="field-group">
+            <label for="photoFitSelect">Modo de Encaixe</label>
+            <select id="photoFitSelect">
+              <option value="cover">Preencher moldura (cover)</option>
+              <option value="contain">Mostrar foto inteira (contain)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="btnResetPhotoAdjust" type="button" class="btn-ghost">Restaurar Padrão</button>
+          <button type="button" class="btn-ghost" data-close-modal="modalPhotoAdjust">Cancelar</button>
+          <button id="btnSavePhotoAdjust" type="button" class="btn-primary">Salvar Ajuste</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="data.js"></script>
   <script src="dice.js"></script>
   <script src="dice3d.js"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

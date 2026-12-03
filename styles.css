@@ -907,11 +907,26 @@ button {
   min-width: 0;
 }
 
+.sheet-portrait-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .sheet-portrait-wrap {
   position: relative;
-  width: 72px;
-  height: 72px;
+  width: var(--portrait-size, 72px);
+  height: var(--portrait-size, 72px);
   flex-shrink: 0;
+  transition: width 0.18s ease, height 0.18s ease;
+}
+
+.btn-photo-adjust {
+  font-size: 10px;
+  padding: 2px 7px;
+  white-space: nowrap;
 }
 
 .sheet-portrait-frame {
@@ -3160,4 +3175,133 @@ button.crit-choice-card:hover {
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-surface));
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border-soft));
   color: var(--accent);
+}
+
+/* LIVE SYNC PILL & LOGIN CONNECTION HINT */
+.sync-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.sync-status-pill::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.sync-status-pill.is-online {
+  border-color: color-mix(in srgb, var(--emerald) 55%, var(--border-soft));
+  background: color-mix(in srgb, var(--emerald) 12%, var(--bg-surface));
+  color: var(--emerald);
+}
+
+.sync-status-pill.is-online::before {
+  background: var(--emerald);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--emerald) 65%, transparent);
+}
+
+.sync-status-pill.is-connecting {
+  border-color: color-mix(in srgb, var(--amber) 55%, var(--border-soft));
+  background: color-mix(in srgb, var(--amber) 12%, var(--bg-surface));
+  color: var(--amber);
+}
+
+.sync-status-pill.is-connecting::before {
+  background: var(--amber);
+}
+
+.sync-status-pill.is-error {
+  border-color: color-mix(in srgb, var(--crimson) 55%, var(--border-soft));
+  background: color-mix(in srgb, var(--crimson) 12%, var(--bg-surface));
+  color: var(--crimson);
+}
+
+.sync-status-pill.is-error::before {
+  background: var(--crimson);
+}
+
+.sync-status-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sync-status-hint.is-online { color: var(--emerald); font-weight: 600; }
+.sync-status-hint.is-connecting { color: var(--amber); }
+.sync-status-hint.is-error { color: var(--crimson); }
+
+/* PHOTO SIZE & FRAMING ADJUST MODAL */
+.photo-adjust-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 176px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.photo-adjust-preview-frame {
+  width: var(--preview-size, 72px);
+  height: var(--preview-size, 72px);
+  border-radius: 12px;
+  border: 2px solid var(--accent);
+  overflow: hidden;
+  background: var(--bg-surface);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  transition: width 0.15s ease, height 0.15s ease;
+}
+
+.photo-adjust-preview-frame img,
+.photo-adjust-preview-frame svg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-size-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+.photo-slider-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.photo-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.photo-slider-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.photo-slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
