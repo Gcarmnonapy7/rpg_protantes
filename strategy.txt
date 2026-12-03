@@ -1,0 +1,21 @@
+# Iniciativa Estratégica
+
+- Ao rolar iniciativa inicia o turno o que tirar o maior valor, após isso quem agir no turno escolhe quem será o próximo na ordem de iniciativa até que todos tenham jogado no turno (Sem repetir jogador)
+
+# Pontos de Alma
+
+- Recebe-se um ponto de alma após realizar uma ação extraordinária ou considerada cinematográfica, ou até mesmo por uma boa interpretação de personagem. Os pontos de alma podem ser utilizados para:
+
+> - Utilizar certas habilidades específicas
+> - Interromper uma condição negativa (Critério do Mestre)
+> - Recuperar 1d8 de Vitalidade ou Espírito
+> - Adicionar 1d4 em Algum teste
+> - Realizar uma atitude considerada impossível (Depender do dado)
+
+
+# Crítico 
+Acertar um golpe com um **[20]** Natural  escolher adicionar um dos efeitos à seguir:
+
+> - Um dado do mesmo tipo ao total de dano
+> - Uma Lesão ou ponto de sangramento membro atingido
+> - Realizar um ataque adicional à um alvo adjacente (Golpe em área)

@@ -1,0 +1,37 @@
+### **Ficha de Personagem: Abel Graves**
+
+* **Classe:** Suporte
+* **Origem:** Desgarrado
+
+◆ **Vida:** *23*
+
+◆ **Espírito:** *16*
+
+◆ **Alma:** 4/5
+
+◆ **Defesa:** *19*
+
+◆ **Atributos:**
+
+* **Físico:** +2
+* **Presença:** +1
+* **Intelecto:** +7
+* **Acuidade:** +9
+* **Impulso:** +2
+
+◆ **Perícias:**
+Percepção
+Literatura
+Mecânica
+Pilotagem
+Prestidigitação
+Reflexos
+Mira
+Parkour
+
+◆ **Habilidades & Arte Secreta:**
+- Domínio da Inércia
+- Desgarrado: Bloquear 1 PE (reduz 1d4+1 de dano [Reação])
+- Efeito Prolongado
+Custo: (custo da habilidade usada)
+Efeito: Adiciona 1 Turno à mais ao efeito da Habilidade utilizada

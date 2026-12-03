@@ -1,0 +1,5 @@
+Tipo ações de combate
+quantidade de ações
+Vida mana etc
+(barrinhas)
+Talvez até um dano automatico 

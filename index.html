@@ -1,0 +1,1021 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme-mode="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crônicas da Mesa — Painel de RPG</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="is-logged-out">
+  <!-- ABILITY FX & ANIMATED 3D DICE OVERLAYS -->
+  <div id="fxStage" class="fx-stage" aria-hidden="true"></div>
+  <div id="diceAnimOverlay" class="dice-anim-overlay" hidden></div>
+
+  <!-- LOGIN / SESSION SCREEN -->
+  <section id="loginScreen" class="login-screen" aria-label="Acesso à Mesa">
+    <button id="btnLoginThemeToggle" type="button" class="btn-ghost btn-theme-float" title="Alternar modo Claro / Escuro">
+      Escuro
+    </button>
+
+    <div class="login-card surface-card">
+      <div class="login-brand">
+        <div class="brand-mark">RPG</div>
+        <div>
+          <h1>Crônicas da Mesa</h1>
+          <p>Fichas, combate tático e iniciativa pipoca</p>
+        </div>
+      </div>
+
+      <div id="loginTabSwitch" class="segmented-control login-tabs" role="tablist">
+        <button type="button" class="seg-btn active" data-login-tab="gm">Entrar como Mestre</button>
+        <button type="button" class="seg-btn" data-login-tab="player">Entrar como Jogador</button>
+      </div>
+
+      <!-- MASTER LOGIN -->
+      <div id="loginGmPanel" class="login-panel">
+        <p id="loginGmHint" class="login-hint">
+          Acesso completo a todas as configurações, fichas de jogadores, inimigos e controles da mesa.
+        </p>
+        <div class="field-group">
+          <label for="loginGmPassword">Senha do Mestre</label>
+          <input id="loginGmPassword" type="password" placeholder="Defina uma senha ou deixe vazio para entrar livre..." autocomplete="current-password" />
+        </div>
+        <button id="btnLoginGm" type="button" class="btn-primary btn-block">
+          Entrar como Mestre
+        </button>
+      </div>
+
+      <!-- PLAYER LOGIN -->
+      <div id="loginPlayerPanel" class="login-panel" hidden>
+        <p class="login-hint">
+          Escolha o cartão criado pelo Mestre para entrar. Você verá apenas suas próprias fichas e criaturas vinculadas.
+        </p>
+        <div id="loginPlayerList" class="login-player-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN APPLICATION SHELL -->
+  <div id="appShell" class="app-shell">
+    <!-- MINIMALIST TOP BAR -->
+    <header class="top-bar surface-card">
+      <div class="top-brand">
+        <div class="round-pill" title="Rodada atual">
+          <span>Rodada</span>
+          <strong id="roundBadge">1</strong>
+        </div>
+        <div class="brand-titles">
+          <div class="brand-title-row">
+            <strong>Iniciativa Pipoca</strong>
+            <span id="popcornProgress" class="soft-pill">Agiram: 0/0</span>
+          </div>
+          <p id="turnStatusText" class="turn-status-text">Mesa pronta para iniciar</p>
+        </div>
+      </div>
+
+      <div id="initiativeStrip" class="initiative-strip" aria-label="Ordem de Iniciativa Pipoca"></div>
+
+      <div class="top-actions">
+        <button id="btnRollInitiative" class="btn-primary btn-sm" title="Rolar 1d20 + Acuidade/Impulso para todos" data-gm-only="true">
+          Iniciativa
+        </button>
+        <button id="btnResetRound" class="btn-secondary btn-sm" title="Nova rodada e efeitos por turno" data-gm-only="true">
+          Nova Rodada
+        </button>
+        <button id="btnToggleGmGrid" class="btn-secondary btn-sm" title="Ver e editar todos os cartões de jogadores e inimigos" data-gm-only="true">
+          Cartões
+        </button>
+        <button id="btnOpenMasterConfig" class="btn-secondary btn-sm" title="Cores, Ícones, Senha do Mestre e Backup JSON" data-gm-only="true">
+          Configurações
+        </button>
+        <button id="btnOpenClasses" class="btn-ghost btn-sm">Classes</button>
+        <button id="btnOpenRules" class="btn-ghost btn-sm">Regras</button>
+        <button id="btnToggleLightDark" class="btn-ghost btn-sm" title="Alternar Claro / Escuro">Escuro</button>
+        <span id="sessionBadge" class="session-badge">Mestre</span>
+        <button id="btnLogout" class="btn-ghost btn-sm btn-danger-subtle" title="Voltar à tela de login">Sair</button>
+      </div>
+    </header>
+
+    <!-- WORKSPACE -->
+    <div class="workspace">
+      <!-- LEFT RAIL -->
+      <aside class="party-rail surface-card" aria-label="Personagens em Cena">
+        <div class="rail-section">
+          <div class="rail-header">
+            <span>Grupo</span>
+            <button id="btnAddPlayer" class="btn-mini" title="Adicionar Jogador" data-gm-only="true">+ Jogador</button>
+          </div>
+          <div id="partyGroupList" class="portrait-stack"></div>
+        </div>
+
+        <div class="rail-divider"></div>
+
+        <div class="rail-section">
+          <div class="rail-header">
+            <span>Inimigos</span>
+            <button id="btnAddEnemy" class="btn-mini btn-mini-danger" title="Adicionar Inimigo" data-gm-only="true">+ Inimigo</button>
+          </div>
+          <div id="enemyGroupList" class="portrait-stack"></div>
+        </div>
+      </aside>
+
+      <!-- RIGHT CONTENT AREA -->
+      <div class="workspace-content">
+        <!-- MASTER OVERVIEW: ALL CARDS GRID -->
+        <section id="gmOverviewPanel" class="surface-card gm-overview-panel" hidden data-gm-only="true">
+          <div class="section-header-bar">
+            <div>
+              <h3>Visão Geral dos Cartões (Mestre)</h3>
+              <p class="subtle-hint">Edite rapidamente Vida, Espírito, Alma, Ações e Condições de todos os participantes</p>
+            </div>
+            <button id="btnCloseGmGrid" type="button" class="btn-ghost btn-sm">Fechar</button>
+          </div>
+          <div id="gmOverviewGrid" class="gm-overview-grid"></div>
+        </section>
+
+        <!-- EMPTY TABLE STATE (WHEN NO DEFAULT CHARACTERS ARE LOADED) -->
+        <section id="emptyWorkspaceState" class="surface-card empty-workspace" hidden>
+          <div class="empty-workspace-inner">
+            <h2>Mesa Vazia — Comece sua Sessão</h2>
+            <p>Nenhum personagem pré-carregado. Crie os jogadores e inimigos da sua campanha ou importe uma mesa salva em JSON.</p>
+            <div class="empty-actions">
+              <button id="btnEmptyAddPlayer" type="button" class="btn-primary" data-gm-only="true">+ Criar Jogador</button>
+              <button id="btnEmptyAddEnemy" type="button" class="btn-secondary" data-gm-only="true">+ Criar Inimigo</button>
+              <button id="btnEmptyImport" type="button" class="btn-secondary" data-gm-only="true">Importar JSON</button>
+              <button id="btnEmptyLoadSample" type="button" class="btn-ghost" data-gm-only="true">Carregar Fichas Padrão</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- MAIN 2-COLUMN STAGE -->
+        <main id="mainStage" class="main-stage">
+          <!-- LEFT COLUMN: ACTIVE CHARACTER SHEET -->
+          <section class="sheet-column surface-card" aria-label="Ficha do Personagem">
+            <div class="sheet-header">
+              <div class="sheet-identity">
+                <div class="sheet-portrait-wrap">
+                  <div id="sheetPortrait" class="sheet-portrait-frame"></div>
+                  <button id="btnQuickPortraitUpload" type="button" class="portrait-upload-overlay" title="Alterar imagem de perfil" data-gm-only="true">
+                    Foto
+                  </button>
+                  <input id="quickPortraitInput" type="file" accept="image/*" hidden />
+                </div>
+                <div class="sheet-title-block">
+                  <div class="sheet-name-row">
+                    <h2 id="sheetName">—</h2>
+                    <span id="sheetClassBadge" class="class-pill">Classe</span>
+                  </div>
+                  <p class="sheet-subtitle">
+                    Origem: <strong id="sheetOrigin">—</strong> • Nível de Alma <strong id="sheetNivelAlma">1</strong> • Prof. <strong id="sheetProficiencia">+2</strong>
+                    <span id="sheetMundanoWarning" class="mundano-badge" hidden>Sem Arte Secreta</span>
+                  </p>
+                </div>
+              </div>
+
+              <div class="sheet-header-right">
+                <div class="defense-badge" title="Defesa (CA)">
+                  <span>Defesa</span>
+                  <strong id="sheetDefense">10</strong>
+                </div>
+                <div class="sheet-crud-btns">
+                  <button id="btnEditChar" class="btn-secondary btn-sm" data-gm-only="true">Editar</button>
+                  <button id="btnDeleteChar" class="btn-ghost btn-sm btn-danger-subtle" data-gm-only="true">Excluir</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- RESOURCE BARS -->
+            <div class="resources-panel">
+              <div class="resource-row">
+                <div class="resource-label-row">
+                  <span class="res-name res-vida">Vitalidade (Vida)</span>
+                  <div class="res-controls">
+                    <button class="btn-step" data-res="vida" data-delta="-5" data-gm-only="true">-5</button>
+                    <button class="btn-step" data-res="vida" data-delta="-1" data-gm-only="true">-1</button>
+                    <span id="vidaText" class="res-numeric" title="Clique para editar (Mestre)">0 / 0</span>
+                    <button class="btn-step" data-res="vida" data-delta="1" data-gm-only="true">+1</button>
+                    <button class="btn-step" data-res="vida" data-delta="5" data-gm-only="true">+5</button>
+                  </div>
+                </div>
+                <div class="bar-track">
+                  <div id="vidaFill" class="bar-fill bar-vida-fill" style="width: 100%"></div>
+                </div>
+              </div>
+
+              <div class="resource-row">
+                <div class="resource-label-row">
+                  <span class="res-name res-espirito">Espírito (PE)</span>
+                  <div class="res-controls">
+                    <button class="btn-step" data-res="espirito" data-delta="-5" data-gm-only="true">-5</button>
+                    <button class="btn-step" data-res="espirito" data-delta="-1" data-gm-only="true">-1</button>
+                    <span id="espiritoText" class="res-numeric" title="Clique para editar (Mestre)">0 / 0</span>
+                    <button class="btn-step" data-res="espirito" data-delta="1" data-gm-only="true">+1</button>
+                    <button class="btn-step" data-res="espirito" data-delta="5" data-gm-only="true">+5</button>
+                  </div>
+                </div>
+                <div class="bar-track">
+                  <div id="espiritoFill" class="bar-fill bar-espirito-fill" style="width: 100%"></div>
+                </div>
+              </div>
+
+              <div class="resource-row">
+                <div class="resource-label-row">
+                  <span class="res-name res-alma">Pontos de Alma</span>
+                  <div class="res-controls">
+                    <button class="btn-step" data-res="alma" data-delta="-1" data-gm-only="true">-1</button>
+                    <span id="almaText" class="res-numeric">0 / 5</span>
+                    <button class="btn-step" data-res="alma" data-delta="1" data-gm-only="true">+1</button>
+                  </div>
+                </div>
+                <div id="almaGems" class="alma-gems" aria-label="Pontos de Alma"></div>
+              </div>
+            </div>
+
+            <div id="autoCondNotice" class="auto-cond-notice" hidden></div>
+
+            <!-- STEP 1: ATTRIBUTES -->
+            <div class="section-header-bar">
+              <h3>1. Escolha o Atributo</h3>
+              <div class="roll-modifiers">
+                <div id="rollModeGroup" class="segmented-control" role="group">
+                  <button type="button" class="seg-btn active" data-mode="normal">Normal</button>
+                  <button type="button" class="seg-btn" data-mode="vantagem">Vantagem</button>
+                  <button type="button" class="seg-btn" data-mode="desvantagem">Desvant.</button>
+                </div>
+                <button id="toggleSoulD4" type="button" class="btn-soul-toggle">+1d4 Alma</button>
+              </div>
+            </div>
+            <div id="attributesGrid" class="attributes-grid"></div>
+
+            <!-- STEP 2: SKILL ROLLER -->
+            <div id="skillRollerPanel" class="skill-roller-box">
+              <div class="section-header-bar">
+                <div class="skill-step-title">
+                  <h3>2. Rolador de Perícias</h3>
+                  <span id="skillStepBadge" class="soft-pill">Atributo: Intelecto</span>
+                </div>
+                <div class="inline-adder">
+                  <select id="skillBonusSelect">
+                    <option value="0">Treino +0</option>
+                    <option value="2">Treino +2</option>
+                    <option value="3">Treino +3</option>
+                    <option value="4">Treino +4</option>
+                    <option value="5">Treino +5</option>
+                  </select>
+                  <button id="btnRollPureAttr" type="button" class="btn-primary btn-sm">Rolar Atributo</button>
+                </div>
+              </div>
+              <div id="skillRollPreview" class="skill-roll-preview">Escolha um atributo e clique em uma perícia.</div>
+              <div id="skillsList" class="skills-grid"></div>
+
+              <div class="inline-adder skill-adder-row" data-gm-only="true">
+                <input id="newSkillName" type="text" placeholder="Nova perícia..." maxlength="32" />
+                <select id="newSkillAttr">
+                  <option value="fisico">FÍS</option>
+                  <option value="presenca">PRE</option>
+                  <option value="intelecto" selected>INT</option>
+                  <option value="acuidade">ACU</option>
+                  <option value="impulso">IMP</option>
+                </select>
+                <button id="btnAddSkill" class="btn-mini" type="button">+ Perícia</button>
+              </div>
+            </div>
+
+            <!-- FUNCTIONAL ABILITIES -->
+            <div class="section-header-bar">
+              <h3>Habilidades &amp; Arte Secreta</h3>
+            </div>
+            <div id="sheetAbilitiesList" class="sheet-abilities-grid"></div>
+
+            <!-- CONDITIONS -->
+            <div class="section-header-bar">
+              <h3>Condições &amp; Efeitos</h3>
+              <div class="inline-adder" data-gm-only="true">
+                <select id="conditionPresetSelect"></select>
+                <input id="conditionTurnsInput" type="number" min="1" max="99" value="2" />
+                <button id="btnAddCondition" class="btn-mini" type="button">Aplicar</button>
+              </div>
+            </div>
+            <div id="conditionsList" class="conditions-list"></div>
+
+            <!-- INVENTORY & EQUIPABLE ITEMS -->
+            <div class="section-header-bar">
+              <h3>Inventário &amp; Equipamentos</h3>
+              <div class="inline-adder">
+                <span id="sheetCoinsText" class="coins-pill" title="Moedas de Ouro">0 Ouro</span>
+                <button type="button" class="btn-step" data-coin-delta="-1" data-gm-only="true" title="Remover 1 Ouro">-1</button>
+                <button type="button" class="btn-step" data-coin-delta="1" data-gm-only="true" title="Adicionar 1 Ouro">+1</button>
+                <button type="button" class="btn-step" data-coin-delta="5" data-gm-only="true" title="Adicionar 5 Ouro">+5</button>
+                <button id="btnOpenAddItem" class="btn-mini" type="button" data-gm-only="true">+ Item</button>
+              </div>
+            </div>
+            <div id="equippedSlotsGrid" class="equip-slots-grid"></div>
+            <div id="inventoryList" class="inventory-list"></div>
+          </section>
+
+          <!-- RIGHT COLUMN: SELECTED PROGRAMMED ABILITY INSPECTOR & DICE -->
+          <section class="combat-column surface-card" aria-label="Ataque e Habilidade Selecionada">
+            <div class="combat-block">
+              <div class="combat-block-header">
+                <h3>Ataque / Habilidade Selecionada</h3>
+                <span id="attackerNameBadge" class="soft-pill">Atacante: —</span>
+              </div>
+
+              <div id="selectedAbilityCard" class="selected-ability-card"></div>
+
+              <div class="field-group">
+                <label for="targetSelect">Selecionar Alvo(s)</label>
+                <div class="input-with-btn">
+                  <select id="targetSelect"></select>
+                  <button id="btnAddTarget" class="btn-mini" type="button">+ Alvo</button>
+                </div>
+              </div>
+
+              <div id="selectedTargetsBar" class="selected-targets-bar"></div>
+              <div id="targetInfoBadge" class="target-summary">Selecione um ou mais alvos.</div>
+
+              <div class="combat-toggles-row">
+                <label class="checkbox-inline">
+                  <input id="chkSpendAction" type="checkbox" checked />
+                  <span>Gastar ação</span>
+                </label>
+                <label class="checkbox-inline">
+                  <input id="chkAutoApplyDamage" type="checkbox" checked />
+                  <span>Dano/cura automáticos</span>
+                </label>
+                <label class="checkbox-inline">
+                  <input id="chkEnableAnims" type="checkbox" checked />
+                  <span>Animações 3D</span>
+                </label>
+                <label class="checkbox-inline">
+                  <input id="chkReactionPopup" type="checkbox" checked />
+                  <span>Popup de Reação</span>
+                </label>
+              </div>
+
+              <div class="combat-btn-row">
+                <button id="btnExecuteSelectedAbility" class="btn-danger btn-execute-ability flex-1" type="button">
+                  Realizar Teste / Efeito
+                </button>
+              </div>
+              <div id="abilityExecHint" class="subtle-hint" hidden></div>
+
+              <div id="attackResultBox" class="result-banner" hidden></div>
+              <div id="damageResultBox" class="result-banner" hidden></div>
+              <div id="pendingDamageActions" class="damage-btn-group" hidden>
+                <button id="btnApplyDamage" class="btn-danger btn-sm flex-1" type="button" disabled>Aplicar Dano</button>
+                <button id="btnApplyHeal" class="btn-success btn-sm flex-1" type="button" disabled>Curar</button>
+              </div>
+              <div id="reactionBanner" class="reaction-banner" hidden></div>
+              <div id="delayedAttackBanner" class="delayed-attack-banner" hidden></div>
+
+              <details class="gm-manual-combat" data-gm-only="true">
+                <summary>Ataque / Dano Livre (Mestre)</summary>
+                <div class="gm-manual-body">
+                  <div class="combat-grid-form">
+                    <div class="field-group">
+                      <label for="combatActionType">Custo de Ação</label>
+                      <select id="combatActionType">
+                        <option value="principal">Ação Principal</option>
+                        <option value="bonus">Ação Bônus</option>
+                        <option value="reacao">Reação</option>
+                        <option value="livre">Ação Livre</option>
+                      </select>
+                    </div>
+                    <div class="field-group">
+                      <label for="attackCustomMod">Bônus Extra</label>
+                      <input id="attackCustomMod" type="number" value="0" />
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <label for="attackBonusSelect">Atributo / Perícia de Ataque</label>
+                    <div class="input-with-btn">
+                      <select id="attackBonusSelect"></select>
+                      <button id="btnRollAttack" class="btn-danger btn-sm" type="button">Ataque Livre (1d20)</button>
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <label for="damageFormulaInput">Fórmula Livre de Dano / Cura</label>
+                    <div class="input-with-btn">
+                      <input id="damageFormulaInput" type="text" value="1d8+2" placeholder="Ex: 1d8+4, 2d6" />
+                      <button id="btnRollDamage" class="btn-primary btn-sm" type="button">Rolar</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- ANIMATED DICE TRAY -->
+            <div class="combat-block">
+              <div class="combat-block-header">
+                <h3>Rolador de Dados 3D</h3>
+                <span class="subtle-hint">d100 usa 2×d10</span>
+              </div>
+              <div class="dice-tray">
+                <button type="button" class="dice-btn" data-die="4">d4</button>
+                <button type="button" class="dice-btn" data-die="6">d6</button>
+                <button type="button" class="dice-btn" data-die="8">d8</button>
+                <button type="button" class="dice-btn" data-die="10">d10</button>
+                <button type="button" class="dice-btn" data-die="12">d12</button>
+                <button type="button" class="dice-btn dice-d20" data-die="20">d20</button>
+                <button type="button" class="dice-btn" data-die="100">d100</button>
+              </div>
+              <div class="custom-dice-row">
+                <input id="customDiceInput" type="text" placeholder="Ex: 2d8+1d4+3" value="1d20+7" />
+                <button id="btnRollCustomDice" class="btn-primary" type="button">Rolar</button>
+              </div>
+              <div id="quickRollResult" class="quick-roll-result" hidden></div>
+            </div>
+
+            <!-- COMBAT LOG -->
+            <div class="combat-block log-block">
+              <div class="combat-block-header">
+                <h3>Registro de Combate</h3>
+                <button id="btnClearLog" class="btn-ghost btn-sm" type="button">Limpar</button>
+              </div>
+              <div id="combatLogList" class="combat-log-list"></div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- BOTTOM TACTICAL DOCK -->
+    <footer id="bg3Hud" class="bg3-hud" aria-label="Barra Tática Inferior">
+      <div class="hud-portrait-cluster">
+        <div id="hudConditionsStrip" class="hud-conditions-strip"></div>
+        <div class="hud-medallion-wrap">
+          <div id="hudPortrait" class="hud-medallion"></div>
+          <div class="hud-def-badge" title="Defesa">
+            <span id="hudDefesaText">10</span>
+          </div>
+        </div>
+        <div class="hud-stats-micro">
+          <span id="hudCharName" class="hud-char-name">—</span>
+          <div class="hud-hp-pe-readout">
+            <span id="hudVidaText" class="hud-hp">0/0</span>
+            <span class="hud-sep">•</span>
+            <span id="hudEspiritoText" class="hud-pe">0 PE</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-center-deck">
+        <div class="hud-economy-row">
+          <div id="actionPipsBar" class="action-pips-bar"></div>
+          <button id="btnRestoreActions" class="btn-ghost btn-sm" type="button" data-gm-only="true">
+            Restaurar Ações
+          </button>
+        </div>
+
+        <div class="hud-slots-frame">
+          <div id="hudSlotGrid" class="hud-slot-grid"></div>
+          <div id="hudTabBar" class="hud-tab-bar" role="tablist">
+            <button type="button" class="hud-tab active" data-tab="combate">Combate</button>
+            <button type="button" class="hud-tab" data-tab="habilidades">Habilidades</button>
+            <button type="button" class="hud-tab" data-tab="inventario">Inventário</button>
+            <button type="button" class="hud-tab" data-tab="alma">Alma</button>
+            <button type="button" class="hud-tab" data-tab="pericias">Perícias</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-turn-cluster">
+        <button id="btnPassTurn" class="hourglass-btn" type="button" title="Passar turno (Iniciativa Pipoca)">
+          <svg viewBox="0 0 24 24" class="hourglass-svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/>
+          </svg>
+        </button>
+        <span id="hudTurnHint" class="hud-turn-hint">Passar Turno</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- MODAL: MASTER CONFIGURATIONS (APPEARANCE, ICONS, PASSWORD, DATA) -->
+  <div id="modalMasterConfig" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-lg surface-card">
+      <div class="modal-header">
+        <h3>Configurações do Mestre</h3>
+        <button type="button" class="modal-close" data-close-modal="modalMasterConfig">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-section-title">
+          <span>Modo Claro / Escuro &amp; Cores</span>
+          <div id="cfgThemeModeSwitch" class="segmented-control">
+            <button type="button" class="seg-btn active" data-scheme="light">Claro</button>
+            <button type="button" class="seg-btn" data-scheme="dark">Escuro</button>
+          </div>
+        </div>
+
+        <div id="themePresetsGrid" class="theme-presets-grid"></div>
+
+        <div class="color-grid">
+          <label class="color-picker-item">
+            <span>Cor de Destaque</span>
+            <input id="colorAccent" type="color" />
+          </label>
+          <label class="color-picker-item">
+            <span>Vitalidade / Dano</span>
+            <input id="colorCrimson" type="color" />
+          </label>
+          <label class="color-picker-item">
+            <span>Espírito (PE)</span>
+            <input id="colorSapphire" type="color" />
+          </label>
+          <label class="color-picker-item">
+            <span>Pontos de Alma</span>
+            <input id="colorAmethyst" type="color" />
+          </label>
+          <label class="color-picker-item">
+            <span>Cura / Ações</span>
+            <input id="colorEmerald" type="color" />
+          </label>
+          <button id="btnResetTheme" type="button" class="btn-secondary">Restaurar Cores</button>
+        </div>
+
+        <div class="form-section-title">Ícones Personalizados &amp; Biblioteca</div>
+        <div class="icon-upload-box">
+          <div class="field-group flex-1">
+            <label for="customIconName">Nome do Ícone</label>
+            <input id="customIconName" type="text" placeholder="Ex: Símbolo, Katana..." maxlength="32" />
+          </div>
+          <div class="field-group">
+            <label for="customIconFile">Arquivo (PNG, JPG, SVG)</label>
+            <input id="customIconFile" type="file" accept="image/*" />
+          </div>
+          <button id="btnUploadCustomIcon" type="button" class="btn-primary btn-sm">Adicionar</button>
+        </div>
+        <div id="customIconsGrid" class="icons-gallery-grid"></div>
+        <div id="builtinIconsGrid" class="icons-gallery-grid"></div>
+
+        <div class="form-section-title">Segurança do Mestre (Login)</div>
+        <div class="input-with-btn">
+          <input id="cfgGmPassword" type="password" placeholder="Nova senha do Mestre (vazio remove a senha)" />
+          <button id="btnSaveGmPassword" type="button" class="btn-primary btn-sm">Salvar Senha</button>
+        </div>
+
+        <div class="form-section-title">Dados da Mesa</div>
+        <div class="config-data-actions">
+          <button id="btnExportJson" type="button" class="btn-secondary">Exportar JSON</button>
+          <button id="btnImportJson" type="button" class="btn-secondary">Importar JSON</button>
+          <button id="btnLoadSampleAbel" type="button" class="btn-secondary">Carregar Fichas Padrão</button>
+          <button id="btnResetDefault" type="button" class="btn-ghost btn-danger-subtle">Limpar Toda a Mesa</button>
+          <input id="importFileInput" type="file" accept="application/json" hidden />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CHARACTER CREATE / EDIT -->
+  <div id="modalCharacter" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-lg surface-card">
+      <div class="modal-header">
+        <h3 id="modalCharTitle">Editar Personagem</h3>
+        <button type="button" class="modal-close" data-close-modal="modalCharacter">&times;</button>
+      </div>
+      <form id="characterForm" class="modal-body">
+        <div class="char-modal-top-row">
+          <div class="char-preview-box">
+            <div id="charPortraitPreview" class="char-portrait-preview"></div>
+            <label class="btn-mini upload-label">
+              Enviar Foto
+              <input id="charAvatarUpload" type="file" accept="image/*" hidden />
+            </label>
+          </div>
+          <div class="form-grid-2 flex-1">
+            <div class="field-group">
+              <label for="charNome">Nome</label>
+              <input id="charNome" type="text" required maxlength="48" />
+            </div>
+            <div class="field-group">
+              <label for="charTipo">Papel na Cena</label>
+              <select id="charTipo">
+                <option value="player">Jogador / Aliado</option>
+                <option value="enemy">Inimigo / NPC Hostil</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="charClasse">Classe / Especialização</label>
+              <div class="input-with-btn">
+                <select id="charClasse"></select>
+                <button id="btnAutoCalcClass" type="button" class="btn-mini">Auto Base</button>
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="charOrigem">Origem</label>
+              <input id="charOrigem" type="text" maxlength="40" placeholder="Ex: Desgarrado" />
+            </div>
+            <div class="field-group">
+              <label for="charAvatarPreset">Emblema Padrão</label>
+              <select id="charAvatarPreset"></select>
+            </div>
+            <div class="field-group">
+              <label for="charAvatarUrl">URL da Imagem (opcional)</label>
+              <input id="charAvatarUrl" type="url" placeholder="https://..." />
+            </div>
+            <div class="field-group">
+              <label for="charDonoSelect">Pertence ao Jogador (para criaturas/aliados)</label>
+              <select id="charDonoSelect"></select>
+            </div>
+            <div class="field-group" style="justify-content:flex-end;">
+              <label class="checkbox-inline" style="padding:8px 0;">
+                <input id="charVisivelCombate" type="checkbox" checked />
+                <span>Visível em combate para jogadores</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="field-group">
+            <label for="charVidaMax">Vida Máx</label>
+            <input id="charVidaMax" type="number" min="1" max="999" required />
+          </div>
+          <div class="field-group">
+            <label for="charEspiritoMax">Espírito Máx</label>
+            <input id="charEspiritoMax" type="number" min="0" max="999" required />
+          </div>
+          <div class="field-group">
+            <label for="charDefesa">Defesa</label>
+            <input id="charDefesa" type="number" min="1" max="99" required />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="charAlma">Alma Atual</label>
+            <input id="charAlma" type="number" min="0" max="20" required />
+          </div>
+          <div class="field-group">
+            <label for="charAlmaMax">Alma Máx</label>
+            <input id="charAlmaMax" type="number" min="0" max="20" required />
+          </div>
+          <div class="field-group">
+            <label for="charNivelAlma">Nível de Alma</label>
+            <input id="charNivelAlma" type="number" min="1" max="20" value="1" required />
+          </div>
+          <div class="field-group">
+            <label for="charBonusProf">Proficiência (Auto por Nível)</label>
+            <input id="charBonusProf" type="number" min="2" max="5" value="2" readonly />
+          </div>
+          <div class="field-group">
+            <label for="charResFisica">Resistência Física (RD)</label>
+            <input id="charResFisica" type="number" min="0" max="50" value="0" />
+          </div>
+          <div class="field-group" style="justify-content:flex-end;">
+            <label class="checkbox-inline" style="margin-top:18px;">
+              <input id="charMovimentosLentos" type="checkbox" />
+              <span>Movimentos Lentos (Próx. turno)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-section-title">Atributos</div>
+        <div class="form-grid-5">
+          <div class="field-group">
+            <label for="attrFisico">Físico</label>
+            <input id="attrFisico" type="number" min="-10" max="30" required />
+          </div>
+          <div class="field-group">
+            <label for="attrPresenca">Presença</label>
+            <input id="attrPresenca" type="number" min="-10" max="30" required />
+          </div>
+          <div class="field-group">
+            <label for="attrIntelecto">Intelecto</label>
+            <input id="attrIntelecto" type="number" min="-10" max="30" required />
+          </div>
+          <div class="field-group">
+            <label for="attrAcuidade">Acuidade</label>
+            <input id="attrAcuidade" type="number" min="-10" max="30" required />
+          </div>
+          <div class="field-group">
+            <label for="attrImpulso">Impulso</label>
+            <input id="attrImpulso" type="number" min="-10" max="30" required />
+          </div>
+        </div>
+
+        <div class="form-section-title">Economia de Ações por Turno</div>
+        <div class="form-grid-3">
+          <div class="field-group">
+            <label for="actPrincipalMax">Ações Principais</label>
+            <input id="actPrincipalMax" type="number" min="0" max="5" value="1" />
+          </div>
+          <div class="field-group">
+            <label for="actBonusMax">Ações Bônus</label>
+            <input id="actBonusMax" type="number" min="0" max="5" value="1" />
+          </div>
+          <div class="field-group">
+            <label for="actReacaoMax">Reações</label>
+            <input id="actReacaoMax" type="number" min="0" max="5" value="1" />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="charPericiasInput">Perícias (separadas por vírgula)</label>
+          <input id="charPericiasInput" type="text" placeholder="Percepção, Literatura, Mecânica, Mira..." />
+        </div>
+
+        <div class="form-section-title">
+          <span>Habilidades &amp; Arte Secreta</span>
+          <button id="btnAddAbilityDraft" type="button" class="btn-mini">+ Nova Habilidade</button>
+        </div>
+        <div id="abilityDraftList" class="ability-draft-list"></div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn-ghost" data-close-modal="modalCharacter">Cancelar</button>
+          <button type="submit" class="btn-primary">Salvar Personagem</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: POPCORN INITIATIVE PICKER -->
+  <div id="modalInitiativePicker" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-md surface-card">
+      <div class="modal-header">
+        <h3>Iniciativa Pipoca — Escolher Próximo</h3>
+        <button type="button" class="modal-close" data-close-modal="modalInitiativePicker">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="pickerPromptText" class="modal-lead"></p>
+        <div id="pickerChoicesList" class="picker-choices-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-ghost" data-close-modal="modalInitiativePicker">Voltar</button>
+        <button id="btnForceNextRound" type="button" class="btn-primary" hidden>Iniciar Próxima Rodada</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CRITICAL [20 NATURAL] -->
+  <div id="modalCritical" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-md surface-card crit-modal">
+      <div class="modal-header">
+        <h3>Crítico [20 Natural]!</h3>
+        <button type="button" class="modal-close" data-close-modal="modalCritical">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="critContextText" class="modal-lead"></p>
+        <div class="crit-options-grid">
+          <button id="btnCritExtraDie" type="button" class="crit-choice-card">
+            <strong>+1 Dado do Mesmo Tipo</strong>
+            <span>Adiciona automaticamente um dado extra do mesmo tipo ao total de dano deste golpe.</span>
+          </button>
+
+          <div class="crit-choice-card crit-lesion-card">
+            <strong>Lesão ou Ponto de Sangramento</strong>
+            <span>Aplica uma condição crítica no membro atingido do alvo.</span>
+            <div class="crit-lesion-controls">
+              <select id="critConditionType">
+                <option value="Sangramento">Sangramento</option>
+                <option value="Lesão">Lesão</option>
+              </select>
+              <input id="critBodyPart" type="text" value="Braço" placeholder="Membro" />
+              <button id="btnCritApplyLesion" type="button" class="btn-danger btn-sm">Aplicar</button>
+            </div>
+          </div>
+
+          <button id="btnCritAdjacent" type="button" class="crit-choice-card">
+            <strong>Golpe em Área (Alvo Adjacente)</strong>
+            <span>Libera um ataque adicional gratuito contra um alvo adjacente.</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ESPECIALIZAÇÕES -->
+  <div id="modalClasses" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-xl surface-card">
+      <div class="modal-header">
+        <h3>Fluxograma de Especializações</h3>
+        <button type="button" class="modal-close" data-close-modal="modalClasses">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="classesFlowchartGrid" class="classes-flowchart-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: REGRAS -->
+  <div id="modalRules" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-lg surface-card">
+      <div class="modal-header">
+        <h3>Regras do Sistema</h3>
+        <button type="button" class="modal-close" data-close-modal="modalRules">&times;</button>
+      </div>
+      <div class="modal-body rules-body">
+        <article class="rule-card">
+          <h4>Iniciativa Pipoca (Estratégica)</h4>
+          <p>Ao rolar iniciativa, inicia o turno quem tirar o maior valor. Após agir no turno, o jogador ativo escolhe quem será o próximo na ordem até que todos tenham jogado na rodada (sem repetir jogador).</p>
+        </article>
+        <article class="rule-card">
+          <h4>Pontos de Alma</h4>
+          <p>Recebe-se 1 Ponto de Alma após realizar uma ação extraordinária, cinematográfica ou boa interpretação. Podem ser usados para:</p>
+          <ul>
+            <li>Utilizar certas habilidades específicas</li>
+            <li>Interromper uma condição negativa (Critério do Mestre)</li>
+            <li>Recuperar <strong>1d8</strong> de Vitalidade ou Espírito <em>(Mundano não pode recuperar Espírito por Alma)</em></li>
+            <li>Adicionar <strong>+1d4</strong> em algum teste</li>
+            <li>Realizar uma atitude considerada impossível (Depender do dado)</li>
+          </ul>
+        </article>
+        <article class="rule-card">
+          <h4>Crítico [20] Natural</h4>
+          <p>Ao acertar um golpe com um <strong>[20] Natural</strong>, escolha adicionar um dos efeitos a seguir:</p>
+          <ul>
+            <li>Um dado do mesmo tipo ao total de dano</li>
+            <li>Uma Lesão ou ponto de Sangramento no membro atingido</li>
+            <li>Realizar um ataque adicional a um alvo adjacente (Golpe em área)</li>
+          </ul>
+        </article>
+        <article class="rule-card">
+          <h4>Reações em Combate (Esquivar / Bloquear / Contra-atacar)</h4>
+          <p>Sempre que um ataque for direcionado contra você, o popup de Reação permite gastar <strong>1 Reação</strong> para escolher uma resposta:</p>
+          <ul>
+            <li><strong>Esquivar:</strong> Adiciona o Bônus de Proficiência na sua Defesa contra o ataque <em>(disponível apenas se possuir a perícia <strong>Persistência</strong>)</em>.</li>
+            <li><strong>Bloquear:</strong> Adiciona o Bônus de Proficiência como resistência/redução de dano caso o golpe acerte (podendo combinar com habilidade de bloqueio como <em>Desgarrado: Bloquear</em>).</li>
+            <li><strong>Contra-atacar:</strong> Caso o inimigo <strong>falhe no ataque</strong>, permite realizar um teste de ataque padrão contra ele; se acertar, causa um golpe padrão com a arma equipada (sem direito a uso de habilidades).</li>
+            <li><strong>Não Fazer Nada (Guardar Reação):</strong> Não gasta sua Reação agora, mantendo-a disponível caso precise ainda neste turno.</li>
+          </ul>
+        </article>
+        <article class="rule-card">
+          <h4>Bônus de Proficiência por Nível</h4>
+          <p>Calculado automaticamente pelo Nível de Alma do personagem:</p>
+          <ul>
+            <li><strong>Nível 1 ao 4:</strong> +2</li>
+            <li><strong>Nível 5 ao 9:</strong> +3</li>
+            <li><strong>Nível 10 ao 14:</strong> +4</li>
+            <li><strong>Nível 15 ao 20:</strong> +5</li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD ITEM TO INVENTORY (MASTER) -->
+  <div id="modalAddItem" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-md surface-card">
+      <div class="modal-header">
+        <h3>Adicionar Item ao Inventário</h3>
+        <button type="button" class="modal-close" data-close-modal="modalAddItem">&times;</button>
+      </div>
+      <form id="addItemForm" class="modal-body">
+        <div class="field-group">
+          <label for="itemPresetSelect">Catálogo Medieval (opcional)</label>
+          <div class="input-with-btn">
+            <select id="itemPresetSelect"></select>
+            <button id="btnFillItemPreset" type="button" class="btn-mini">Preencher Modelo</button>
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="itemNome">Nome do Item</label>
+            <input id="itemNome" type="text" required maxlength="48" placeholder="Ex: Espada Longa, Poção..." />
+          </div>
+          <div class="field-group">
+            <label for="itemTipo">Tipo / Slot</label>
+            <select id="itemTipo">
+              <option value="arma">Arma (Slot Arma)</option>
+              <option value="armadura">Armadura (Slot Armadura)</option>
+              <option value="escudo">Escudo (Slot Escudo)</option>
+              <option value="acessorio">Acessório (Slot Acessório)</option>
+              <option value="consumivel">Consumível (Poção / Tônico)</option>
+              <option value="item">Item Comum (Mochila)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="itemIcone">Ícone</label>
+            <select id="itemIcone"></select>
+          </div>
+          <div class="field-group">
+            <label for="itemQtd">Quantidade</label>
+            <input id="itemQtd" type="number" min="1" max="99" value="1" required />
+          </div>
+        </div>
+        <div class="form-grid-3">
+          <div class="field-group">
+            <label for="itemBonusDefesa">Bônus de Defesa</label>
+            <input id="itemBonusDefesa" type="number" min="-5" max="20" value="0" />
+          </div>
+          <div class="field-group">
+            <label for="itemBonusAtributo">Bônus em Atributo</label>
+            <select id="itemBonusAtributo">
+              <option value="">Nenhum</option>
+              <option value="fisico">Físico</option>
+              <option value="presenca">Presença</option>
+              <option value="intelecto">Intelecto</option>
+              <option value="acuidade">Acuidade</option>
+              <option value="impulso">Impulso</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="itemBonusValor">Valor do Bônus</label>
+            <input id="itemBonusValor" type="number" min="-10" max="20" value="0" />
+          </div>
+        </div>
+        <div class="form-grid-3">
+          <div class="field-group">
+            <label for="itemFormula">Fórmula (Dano / Cura)</label>
+            <input id="itemFormula" type="text" placeholder="Ex: 1d8+3" />
+          </div>
+          <div class="field-group">
+            <label for="itemTipoEfeito">Efeito</label>
+            <select id="itemTipoEfeito">
+              <option value="dano">Dano (Arma)</option>
+              <option value="cura">Cura (PV)</option>
+              <option value="cura_pe">Recuperar PE</option>
+              <option value="limpar">Limpar Condição Negativa</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="itemAtributoAtaque">Atributo de Ataque</label>
+            <select id="itemAtributoAtaque">
+              <option value="fisico">Físico</option>
+              <option value="presenca">Presença</option>
+              <option value="intelecto">Intelecto</option>
+              <option value="acuidade">Acuidade</option>
+              <option value="impulso">Impulso</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="itemDesc">Descrição</label>
+          <input id="itemDesc" type="text" maxlength="140" placeholder="Propriedades, peso ou efeito..." />
+        </div>
+        <label class="checkbox-inline">
+          <input id="itemEquipado" type="checkbox" />
+          <span>Já iniciar equipado (para Armas, Armaduras, Escudos ou Acessórios)</span>
+        </label>
+        <div class="modal-footer" style="padding:10px 0 0;border-top:1px solid var(--border-soft);">
+          <button type="button" class="btn-ghost" data-close-modal="modalAddItem">Cancelar</button>
+          <button type="submit" class="btn-primary">Adicionar à Mochila</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: DEFENSE REACTION POPUP -->
+  <div id="modalDefenseReaction" class="modal-backdrop" data-lock-backdrop="true" hidden>
+    <div class="modal-dialog modal-lg surface-card reaction-modal">
+      <div class="modal-header">
+        <h3 id="reactionModalTitle">Ataque Recebido — Escolha sua Reação!</h3>
+        <span id="reactionPipsBadge" class="soft-pill">Reações: 1/1</span>
+      </div>
+      <div class="modal-body">
+        <div id="reactionMatchupBox" class="reaction-matchup-box"></div>
+
+        <div class="reaction-choices-grid">
+          <button id="btnReactDodge" type="button" class="reaction-choice-card is-dodge">
+            <div class="reaction-choice-head">
+              <strong>Esquivar</strong>
+              <span class="ability-tag">1 Reação • Persistência</span>
+            </div>
+            <span id="reactDodgeDesc" class="reaction-choice-desc">Adiciona o Bônus de Proficiência na Defesa (requer Persistência).</span>
+          </button>
+
+          <button id="btnReactDefend" type="button" class="reaction-choice-card is-defend">
+            <div class="reaction-choice-head">
+              <strong>Bloquear</strong>
+              <span class="ability-tag">1 Reação</span>
+            </div>
+            <span id="reactDefendDesc" class="reaction-choice-desc">Adiciona o Bônus de Proficiência como resistência (redução de dano).</span>
+          </button>
+
+          <button id="btnReactCounter" type="button" class="reaction-choice-card is-counter">
+            <div class="reaction-choice-head">
+              <strong>Contra-atacar</strong>
+              <span class="ability-tag">1 Reação</span>
+            </div>
+            <span id="reactCounterDesc" class="reaction-choice-desc">Se o inimigo falhar no ataque, faz ataque padrão com arma equipada (sem habilidades).</span>
+          </button>
+
+          <button id="btnReactSkip" type="button" class="reaction-choice-card is-hold">
+            <div class="reaction-choice-head">
+              <strong>Não Fazer Nada</strong>
+              <span class="ability-tag">Guardar Reação</span>
+            </div>
+            <span id="reactSkipDesc" class="reaction-choice-desc">Recebe o golpe normalmente e guarda sua Reação sem gastar, caso precise ainda neste turno.</span>
+          </button>
+        </div>
+
+        <label id="reactSpecialBlockWrap" class="checkbox-inline" style="margin-top:4px;" hidden>
+          <input id="chkUseSpecialBlock" type="checkbox" checked />
+          <span id="reactSpecialBlockText"></span>
+        </label>
+
+        <div id="reactionNoPipHint" class="subtle-hint" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="data.js"></script>
+  <script src="dice.js"></script>
+  <script src="dice3d.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
