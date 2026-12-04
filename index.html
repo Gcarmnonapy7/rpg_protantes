@@ -55,7 +55,7 @@
       <!-- PLAYER LOGIN -->
       <div id="loginPlayerPanel" class="login-panel" hidden>
         <p class="login-hint">
-          Conecte-se à sala do Mestre e escolha o cartão da sua ficha. Alterações e reações sincronizam em tempo real.
+          Conecte-se à sala do Mestre e entre com o e-mail vinculado à sua ficha. Você verá o grupo e inimigos revelados, mas comandará apenas a sua ficha designada.
         </p>
         <div class="field-group">
           <label for="loginPlayerRoomCode">Código da Sala do Mestre</label>
@@ -65,6 +65,17 @@
           </div>
           <span id="loginSyncStatus" class="sync-status-hint">Aguardando código da sala do Mestre...</span>
         </div>
+        <div class="field-group">
+          <label for="loginPlayerEmail">Seu E-mail</label>
+          <input id="loginPlayerEmail" type="email" placeholder="seu@email.com" autocomplete="email" />
+        </div>
+        <div class="field-group">
+          <label for="loginPlayerPassword">Senha da Ficha (se definida pelo Mestre)</label>
+          <input id="loginPlayerPassword" type="password" placeholder="Opcional — deixe vazio se não houver senha" autocomplete="current-password" />
+        </div>
+        <button id="btnLoginPlayerEmail" type="button" class="btn-primary btn-block">
+          Entrar na Minha Ficha
+        </button>
         <div id="loginPlayerList" class="login-player-list"></div>
       </div>
     </div>
@@ -100,6 +111,9 @@
         <button id="btnToggleGmGrid" class="btn-secondary btn-sm" title="Ver e editar todos os cartões de jogadores e inimigos" data-gm-only="true">
           Cartões
         </button>
+        <button id="btnOpenSheetBank" class="btn-secondary btn-sm" title="Banco de fichas salvas (jogadores, invocações e criaturas)" data-gm-only="true">
+          Banco de Fichas
+        </button>
         <button id="btnOpenMasterConfig" class="btn-secondary btn-sm" title="Cores, Ícones, Senha do Mestre e Backup JSON" data-gm-only="true">
           Configurações
         </button>
@@ -120,7 +134,10 @@
         <div class="rail-section">
           <div class="rail-header">
             <span>Grupo</span>
-            <button id="btnAddPlayer" class="btn-mini" title="Adicionar Jogador" data-gm-only="true">+ Jogador</button>
+            <div class="inline-adder">
+              <button id="btnAddSummon" class="btn-mini" title="Criar Invocação designada a um jogador" data-gm-only="true">+ Invoc.</button>
+              <button id="btnAddPlayer" class="btn-mini" title="Adicionar Jogador" data-gm-only="true">+ Jogador</button>
+            </div>
           </div>
           <div id="partyGroupList" class="portrait-stack"></div>
         </div>
@@ -200,6 +217,8 @@
                   <strong id="sheetDefense">10</strong>
                 </div>
                 <div class="sheet-crud-btns">
+                  <button id="btnCopyPlayerLink" type="button" class="btn-secondary btn-sm" title="Copiar link exclusivo desta ficha para o jogador" data-gm-only="true">Link</button>
+                  <button id="btnSaveSheetToBank" type="button" class="btn-ghost btn-sm" title="Salvar esta ficha no Banco de Fichas" data-gm-only="true">Salvar no Banco</button>
                   <button id="btnEditChar" class="btn-secondary btn-sm" data-gm-only="true">Editar</button>
                   <button id="btnDeleteChar" class="btn-ghost btn-sm btn-danger-subtle" data-gm-only="true">Excluir</button>
                 </div>
@@ -250,6 +269,13 @@
                   </div>
                 </div>
                 <div id="almaGems" class="alma-gems" aria-label="Pontos de Alma"></div>
+                <div id="soulActionsBar" class="soul-actions-bar" aria-label="Usar Pontos de Alma (custa 1 Alma)">
+                  <button type="button" class="btn-soul-use" data-soul-use="heal_pv" title="Gasta 1 Ponto de Alma para recuperar 1d8 de Vitalidade (PV)">+1d8 PV</button>
+                  <button type="button" class="btn-soul-use" data-soul-use="heal_pe" title="Gasta 1 Ponto de Alma para recuperar 1d8 de Espírito (PE) — bloqueado para Mundano">+1d8 PE</button>
+                  <button type="button" class="btn-soul-use" data-soul-use="clear_cond" title="Gasta 1 Ponto de Alma para interromper uma condição negativa (critério do Mestre)">Limpar Condição</button>
+                  <button type="button" class="btn-soul-use" data-soul-use="d4_test" title="Gasta 1 Ponto de Alma para somar +1d4 no próximo teste ou ataque">+1d4 Teste</button>
+                  <button type="button" class="btn-soul-use" data-soul-use="impossible" title="Gasta 1 Ponto de Alma para tentar uma atitude considerada impossível (critério do Mestre)">Ato Impossível</button>
+                </div>
               </div>
             </div>
 
@@ -277,7 +303,9 @@
                   <span id="skillStepBadge" class="soft-pill">Atributo: Intelecto</span>
                 </div>
                 <div class="inline-adder">
-                  <select id="skillBonusSelect">
+                  <span id="skillProfBadge" class="soft-pill" title="Bônus de Proficiência automático definido pelo Nível de Alma">Proficiência +2</span>
+                  <select id="skillBonusSelect" data-gm-only="true" title="Ajuste manual do Mestre">
+                    <option value="auto" selected>Prof. Auto</option>
                     <option value="0">Treino +0</option>
                     <option value="2">Treino +2</option>
                     <option value="3">Treino +3</option>
@@ -357,11 +385,11 @@
               <div id="targetInfoBadge" class="target-summary">Selecione um ou mais alvos.</div>
 
               <div class="combat-toggles-row">
-                <label class="checkbox-inline">
+                <label class="checkbox-inline" data-gm-only="true">
                   <input id="chkSpendAction" type="checkbox" checked />
                   <span>Gastar ação</span>
                 </label>
-                <label class="checkbox-inline">
+                <label class="checkbox-inline" data-gm-only="true">
                   <input id="chkAutoApplyDamage" type="checkbox" checked />
                   <span>Dano/cura automáticos</span>
                 </label>
@@ -369,9 +397,23 @@
                   <input id="chkEnableAnims" type="checkbox" checked />
                   <span>Animações 3D</span>
                 </label>
-                <label class="checkbox-inline">
+                <label class="checkbox-inline" data-gm-only="true">
                   <input id="chkReactionPopup" type="checkbox" checked />
                   <span>Popup de Reação</span>
+                </label>
+              </div>
+
+              <div id="gmDiceFudgeBar" class="gm-fudge-bar" data-gm-only="true">
+                <span class="gm-fudge-label">Escudo do Mestre:</span>
+                <div class="gm-fudge-btns" role="group" aria-label="Decidir resultado do dado">
+                  <button type="button" class="btn-fudge is-active" data-gm-fudge="normal">Livre</button>
+                  <button type="button" class="btn-fudge is-hit" data-gm-fudge="hit">Forçar Acerto</button>
+                  <button type="button" class="btn-fudge is-miss" data-gm-fudge="miss">Forçar Erro</button>
+                  <button type="button" class="btn-fudge is-crit" data-gm-fudge="crit">Crítico</button>
+                </div>
+                <label class="checkbox-inline gm-fudge-once" title="Volta para Livre automaticamente após o próximo golpe">
+                  <input id="chkGmFudgeOnce" type="checkbox" checked />
+                  <span>1x</span>
                 </label>
               </div>
 
@@ -453,7 +495,7 @@
             <div class="combat-block log-block">
               <div class="combat-block-header">
                 <h3>Registro de Combate</h3>
-                <button id="btnClearLog" class="btn-ghost btn-sm" type="button">Limpar</button>
+                <button id="btnClearLog" class="btn-ghost btn-sm" type="button" data-gm-only="true">Limpar</button>
               </div>
               <div id="combatLogList" class="combat-log-list"></div>
             </div>
@@ -610,6 +652,7 @@
               <label for="charTipo">Papel na Cena</label>
               <select id="charTipo">
                 <option value="player">Jogador / Aliado</option>
+                <option value="summon">Invocação (Designada a Jogador)</option>
                 <option value="enemy">Inimigo / NPC Hostil</option>
               </select>
             </div>
@@ -641,6 +684,14 @@
                 <input id="charVisivelCombate" type="checkbox" checked />
                 <span>Visível em combate para jogadores</span>
               </label>
+            </div>
+            <div class="field-group">
+              <label for="charPlayerEmail">E-mail do Jogador (Login)</label>
+              <input id="charPlayerEmail" type="email" placeholder="jogador@email.com" maxlength="80" />
+            </div>
+            <div class="field-group">
+              <label for="charPlayerPassword">Senha do Jogador (opcional)</label>
+              <input id="charPlayerPassword" type="password" placeholder="Opcional" maxlength="48" />
             </div>
           </div>
         </div>
@@ -983,6 +1034,16 @@
       <div class="modal-body">
         <div id="reactionMatchupBox" class="reaction-matchup-box"></div>
 
+        <div id="gmReactFudgeBar" class="gm-fudge-bar" data-gm-only="true">
+          <span class="gm-fudge-label">Decidir Golpe (Mestre):</span>
+          <div class="gm-fudge-btns" role="group" aria-label="Decidir se o golpe acerta ou erra">
+            <button type="button" class="btn-fudge is-active" data-gm-fudge="normal">Dado Livre</button>
+            <button type="button" class="btn-fudge is-hit" data-gm-fudge="hit">✔ Pegou no Alvo</button>
+            <button type="button" class="btn-fudge is-miss" data-gm-fudge="miss">✖ Errou o Alvo</button>
+            <button type="button" class="btn-fudge is-crit" data-gm-fudge="crit">★ Crítico</button>
+          </div>
+        </div>
+
         <div class="reaction-choices-grid">
           <button id="btnReactDodge" type="button" class="reaction-choice-card is-dodge">
             <div class="reaction-choice-head">
@@ -1093,6 +1154,40 @@
           <button type="button" class="btn-ghost" data-close-modal="modalPhotoAdjust">Cancelar</button>
           <button id="btnSavePhotoAdjust" type="button" class="btn-primary">Salvar Ajuste</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: BANCO DE FICHAS (MESTRE) -->
+  <div id="modalSheetBank" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-xl surface-card">
+      <div class="modal-header">
+        <h3>Banco de Fichas (Mestre)</h3>
+        <button type="button" class="modal-close" data-close-modal="modalSheetBank">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="bank-toolbar">
+          <input id="bankSearchInput" type="text" placeholder="Buscar por nome, classe ou origem..." />
+          <div id="bankFilterTabs" class="segmented-control" role="tablist">
+            <button type="button" class="seg-btn active" data-bank-filter="all">Todas</button>
+            <button type="button" class="seg-btn" data-bank-filter="player">Jogadores</button>
+            <button type="button" class="seg-btn" data-bank-filter="summon">Invocações</button>
+            <button type="button" class="seg-btn" data-bank-filter="enemy">Criaturas</button>
+          </div>
+          <div class="inline-adder">
+            <button id="btnBankSaveCurrent" type="button" class="btn-primary btn-sm">+ Salvar Ficha Atual</button>
+            <button id="btnExportBankJson" type="button" class="btn-secondary btn-sm">Exportar Banco</button>
+            <button id="btnImportBankJson" type="button" class="btn-secondary btn-sm">Importar Banco</button>
+            <input id="importBankFileInput" type="file" accept="application/json" hidden />
+          </div>
+        </div>
+
+        <div class="bank-assign-bar">
+          <span>Ao clicar em <strong>+ Invocação</strong>, designar automaticamente ao jogador:</span>
+          <select id="bankAssignPlayerSelect"></select>
+        </div>
+
+        <div id="sheetBankGrid" class="sheet-bank-grid"></div>
       </div>
     </div>
   </div>

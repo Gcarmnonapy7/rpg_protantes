@@ -143,12 +143,28 @@
     const advantage = Boolean(opts.advantage);
     const disadvantage = Boolean(opts.disadvantage);
     const soulD4 = Boolean(opts.soulD4);
+    const hasForcedD20 = opts.forcedD20 !== undefined && opts.forcedD20 !== null && Number.isFinite(Number(opts.forcedD20));
+    const hasForcedSoul = opts.forcedSoulRoll !== undefined && opts.forcedSoulRoll !== null && Number.isFinite(Number(opts.forcedSoulRoll));
 
     let d20Rolls;
     let keptD20;
     let modeLabel = 'Normal';
 
-    if (advantage && !disadvantage) {
+    if (hasForcedD20) {
+      const forced = Math.max(1, Math.min(20, Math.round(Number(opts.forcedD20))));
+      keptD20 = forced;
+      if (advantage && !disadvantage) {
+        const other = randInt(forced);
+        d20Rolls = Math.random() < 0.5 ? [forced, other] : [other, forced];
+        modeLabel = 'Vantagem';
+      } else if (disadvantage && !advantage) {
+        const other = forced + Math.floor(Math.random() * (21 - forced));
+        d20Rolls = Math.random() < 0.5 ? [forced, other] : [other, forced];
+        modeLabel = 'Desvantagem';
+      } else {
+        d20Rolls = [forced];
+      }
+    } else if (advantage && !disadvantage) {
       const a = randInt(20);
       const b = randInt(20);
       d20Rolls = [a, b];
@@ -166,7 +182,9 @@
       keptD20 = a;
     }
 
-    const soulRoll = soulD4 ? randInt(4) : 0;
+    const soulRoll = soulD4
+      ? (hasForcedSoul ? Math.max(1, Math.min(4, Math.round(Number(opts.forcedSoulRoll)))) : randInt(4))
+      : 0;
     const total = keptD20 + mod + soulRoll;
     const modText = mod >= 0 ? ' + ' + mod : ' - ' + Math.abs(mod);
     const d20Text = d20Rolls.length > 1

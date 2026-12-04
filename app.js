@@ -6,11 +6,16 @@
   const DICE3D = window.RPGDice3D;
   const SYNC = window.RPGSync;
   const STORAGE_KEY = 'rpg_tracker_state_v6';
+  const SHEET_BANK_KEY = 'rpg_sheet_bank_v1';
   const SESSION_KEY = 'rpg_tracker_session_v2';
+  const LAST_PLAYER_EMAIL_KEY = 'rpg_last_player_email_v1';
   const MASTER_PASSWORD = 'Luladroid13pingareactor';
 
   const els = {};
   let state = normalizeState(loadRawState());
+  let sheetBank = loadSheetBank();
+  let bankFilter = 'all';
+  let bankSearch = '';
   let session = loadSession();
   let loginTab = 'gm';
   let editingCharId = null;
@@ -26,6 +31,7 @@
   let pendingFloatPopups = {};
   let isApplyingRemoteSync = false;
   let activeRoomCode = SYNC ? (SYNC.getUrlRoomCode() || SYNC.getOrCreateRoomCode()) : 'MESA-RPG';
+  let designatedCharId = SYNC ? SYNC.getUrlDesignatedCharId() : '';
   let lastSyncStatus = { mode: 'idle', status: 'offline', statusText: 'Offline', peersCount: 0, roomCode: activeRoomCode };
   const seenFxIds = new Set();
 
@@ -73,7 +79,7 @@
       animationsEnabled: true,
       reactionPopupEnabled: true,
       selectedRollAttr: 'intelecto',
-      skillBonus: 0,
+      skillBonus: 'auto',
       hudTab: 'combate',
       rollMode: 'normal',
       useSoulD4: false,
@@ -97,6 +103,290 @@
     };
   }
 
+  function buildDefaultSheetBank() {
+    const base = (DATA.DEFAULT_ROSTER || []).map(function (c, i) {
+      return Object.assign(deepClone(c), {
+        bankId: 'bank-default-' + (c.id || i),
+        donoId: '',
+        iniciativa: null,
+        jaAgiu: false,
+        condicoes: []
+      });
+    });
+    base.push({
+      bankId: 'bank-sample-lobo-espiritual',
+      id: 'tpl-lobo-espiritual',
+      nome: 'Lobo Espiritual',
+      tipo: 'summon',
+      donoId: '',
+      visivelEmCombate: true,
+      nivelAlma: 1,
+      bonusProficiencia: 2,
+      classe: 'Combatente',
+      subclasse: 'Invocação',
+      origem: 'Invocação Espiritual',
+      avatarType: 'preset',
+      avatarValue: 'combatente',
+      vida: 14,
+      vidaMax: 14,
+      espirito: 6,
+      espiritoMax: 6,
+      alma: 1,
+      almaMax: 1,
+      defesa: 14,
+      moedas: 0,
+      inventario: [],
+      atributos: { fisico: 4, presenca: 2, intelecto: 1, acuidade: 4, impulso: 4 },
+      acoes: { principal: 1, principalMax: 1, bonus: 1, bonusMax: 1, reacao: 1, reacaoMax: 1 },
+      pericias: ['Luta', 'Percepção', 'Atletismo', 'Reflexos'],
+      habilidades: [
+        {
+          id: 'hab-lobo-mordida',
+          nome: 'Mordida Espiritual',
+          categoria: 'Combate',
+          acao: 'principal',
+          custoPE: 0,
+          custoAlma: 0,
+          duracaoTurnos: 1,
+          formula: '1d8+4',
+          tipoEfeito: 'dano',
+          damageType: 'fisico',
+          icone: 'slash',
+          animacao: 'corte',
+          requerAtaque: true,
+          atributoAtaque: 'fisico',
+          condicaoAplicada: '',
+          desc: 'Investida feroz da invocação usando Físico.'
+        }
+      ],
+      condicoes: [],
+      iniciativa: null,
+      jaAgiu: false
+    });
+    base.push({
+      bankId: 'bank-sample-sentinela',
+      id: 'tpl-sentinela-sombria',
+      nome: 'Sentinela Sombria',
+      tipo: 'enemy',
+      donoId: '',
+      visivelEmCombate: true,
+      nivelAlma: 1,
+      bonusProficiencia: 2,
+      classe: 'Combatente',
+      subclasse: '',
+      origem: 'Ameaça das Ruínas',
+      avatarType: 'preset',
+      avatarValue: 'inimigo',
+      vida: 32,
+      vidaMax: 32,
+      espirito: 10,
+      espiritoMax: 10,
+      alma: 2,
+      almaMax: 3,
+      defesa: 15,
+      moedas: 0,
+      inventario: [],
+      atributos: { fisico: 4, presenca: 3, intelecto: 2, acuidade: 4, impulso: 4 },
+      acoes: { principal: 1, principalMax: 1, bonus: 1, bonusMax: 1, reacao: 1, reacaoMax: 1 },
+      pericias: ['Luta', 'Percepção', 'Intimidação', 'Reflexos'],
+      habilidades: [
+        {
+          id: 'hab-tpl-garra',
+          nome: 'Garra Sombria',
+          categoria: 'Combate',
+          acao: 'principal',
+          custoPE: 0,
+          custoAlma: 0,
+          duracaoTurnos: 0,
+          formula: '1d8+4',
+          tipoEfeito: 'dano',
+          damageType: 'fisico',
+          icone: 'slash',
+          animacao: 'corte',
+          requerAtaque: true,
+          atributoAtaque: 'fisico',
+          condicaoAplicada: '',
+          desc: 'Investida brutal com garras de ferro e sombra.'
+        }
+      ],
+      condicoes: [],
+      iniciativa: null,
+      jaAgiu: false
+    });
+    return base;
+  }
+
+  function loadSheetBank() {
+    try {
+      const raw = localStorage.getItem(SHEET_BANK_KEY);
+      if (!raw) {
+        const defBank = buildDefaultSheetBank();
+        try { localStorage.setItem(SHEET_BANK_KEY, JSON.stringify(defBank)); } catch (_e) {}
+        return defBank;
+      }
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : buildDefaultSheetBank();
+    } catch (_err) {
+      return buildDefaultSheetBank();
+    }
+  }
+
+  function saveSheetBank() {
+    try {
+      localStorage.setItem(SHEET_BANK_KEY, JSON.stringify(sheetBank));
+    } catch (err) {
+      showToast('Aviso ao salvar Banco de Fichas: ' + err.message, true);
+    }
+  }
+
+  function saveCharToBank(char) {
+    if (!char || isPlayerView()) return;
+    const snap = deepClone(char);
+    snap.vida = snap.vidaMax;
+    snap.espirito = snap.espiritoMax;
+    snap.alma = snap.almaMax;
+    snap.condicoes = [];
+    snap.jaAgiu = false;
+    snap.manobraWindowOpen = false;
+    snap.iniciativa = null;
+    snap.donoId = '';
+    if (typeof snap.manobrasMax === 'number') {
+      snap.manobras = snap.manobrasMax;
+    }
+    const existingIdx = sheetBank.findIndex(function (b) {
+      return (snap.bankId && b.bankId === snap.bankId) || (b.nome === snap.nome && b.tipo === snap.tipo);
+    });
+    if (existingIdx >= 0) {
+      snap.bankId = sheetBank[existingIdx].bankId;
+      sheetBank[existingIdx] = snap;
+      showToast('Ficha "' + snap.nome + '" atualizada no Banco!');
+    } else {
+      snap.bankId = uid('bank');
+      sheetBank.unshift(snap);
+      showToast('Ficha "' + snap.nome + '" salva no Banco!');
+    }
+    saveSheetBank();
+    if (els.modalSheetBank && !els.modalSheetBank.hidden) renderSheetBank();
+  }
+
+  function getUniqueSceneName(baseName) {
+    const clean = String(baseName || 'Ficha').trim();
+    if (!state.characters.some(function (c) { return c.nome === clean; })) return clean;
+    let n = 2;
+    while (state.characters.some(function (c) { return c.nome === (clean + ' #' + n); })) {
+      n += 1;
+    }
+    return clean + ' #' + n;
+  }
+
+  function spawnFromBank(bankId, assignOwnerId) {
+    if (isPlayerView()) return;
+    const tpl = sheetBank.find(function (b) { return b.bankId === bankId; });
+    if (!tpl) return;
+    const cloned = deepClone(tpl);
+    delete cloned.bankId;
+    cloned.id = uid('char');
+    cloned.nome = getUniqueSceneName(tpl.nome);
+    cloned.vida = cloned.vidaMax;
+    cloned.espirito = cloned.espiritoMax;
+    cloned.alma = cloned.almaMax;
+    cloned.condicoes = [];
+    cloned.jaAgiu = false;
+    cloned.manobraWindowOpen = false;
+    cloned.iniciativa = null;
+    if (assignOwnerId) {
+      cloned.tipo = 'summon';
+      cloned.donoId = assignOwnerId;
+    }
+    if (Array.isArray(cloned.habilidades)) {
+      cloned.habilidades = cloned.habilidades.map(function (h) {
+        return Object.assign({}, h, { id: uid('hab') });
+      });
+    }
+    const normalizedArr = normalizeState({ characters: [cloned] }).characters;
+    const readyChar = normalizedArr[0] || cloned;
+    state.characters.push(readyChar);
+    state.selectedId = readyChar.id;
+    const owner = assignOwnerId ? getChar(assignOwnerId) : null;
+    addLog(
+      '<strong>' + escapeHtml(readyChar.nome) + '</strong> foi adicionada do Banco de Fichas' +
+      (owner ? (' (designada a <strong>' + escapeHtml(owner.nome) + '</strong>)') : '') + '.',
+      'turn'
+    );
+    showToast(readyChar.nome + (owner ? (' invocada para ' + owner.nome + '!') : ' adicionada à mesa!'));
+    saveState();
+    renderAll();
+  }
+
+  function deleteFromBank(bankId) {
+    if (isPlayerView()) return;
+    const tpl = sheetBank.find(function (b) { return b.bankId === bankId; });
+    if (!tpl || !confirm('Remover "' + tpl.nome + '" do Banco de Fichas?')) return;
+    sheetBank = sheetBank.filter(function (b) { return b.bankId !== bankId; });
+    saveSheetBank();
+    renderSheetBank();
+    showToast('Ficha removida do Banco.');
+  }
+
+  function renderSheetBank() {
+    if (!els.sheetBankGrid) return;
+    if (els.bankFilterTabs) {
+      els.bankFilterTabs.querySelectorAll('[data-bank-filter]').forEach(function (btn) {
+        btn.classList.toggle('active', btn.dataset.bankFilter === bankFilter);
+      });
+    }
+    if (els.bankAssignPlayerSelect) {
+      const prevVal = els.bankAssignPlayerSelect.value;
+      const owners = state.characters.filter(function (c) { return c.tipo === 'player' && !c.donoId; });
+      els.bankAssignPlayerSelect.innerHTML = (owners.length ? '' : '<option value="">Nenhum jogador em cena</option>') +
+        owners.map(function (p) {
+          return '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.nome) + '</option>';
+        }).join('');
+      if (prevVal && owners.some(function (p) { return p.id === prevVal; })) {
+        els.bankAssignPlayerSelect.value = prevVal;
+      }
+    }
+
+    const q = bankSearch.trim().toLowerCase();
+    const list = sheetBank.filter(function (b) {
+      if (bankFilter !== 'all' && (b.tipo || 'player') !== bankFilter) return false;
+      if (!q) return true;
+      return String(b.nome || '').toLowerCase().includes(q) ||
+        String(b.classe || '').toLowerCase().includes(q) ||
+        String(b.origem || '').toLowerCase().includes(q);
+    });
+
+    els.sheetBankGrid.innerHTML = list.length
+      ? list.map(function (b) {
+          const roleTag = b.tipo === 'enemy' ? 'Criatura' : (b.tipo === 'summon' ? 'Invocação' : 'Jogador');
+          const habCount = Array.isArray(b.habilidades) ? b.habilidades.length : 0;
+          return (
+            '<div class="bank-card">' +
+              '<div class="bank-card-head">' +
+                '<div class="gm-card-id">' +
+                  '<span class="gm-card-avatar">' + renderAvatarHtml(b) + '</span>' +
+                  '<div><strong>' + escapeHtml(b.nome) + '</strong><div class="subtle-hint">' + escapeHtml(b.classe || '—') + (b.origem ? ' • ' + escapeHtml(b.origem) : '') + '</div></div>' +
+                '</div>' +
+                '<span class="soft-pill">' + roleTag + '</span>' +
+              '</div>' +
+              '<div class="bank-card-stats">' +
+                '<span class="ability-tag">PV ' + escapeHtml(b.vidaMax) + '</span>' +
+                '<span class="ability-tag tag-pe">PE ' + escapeHtml(b.espiritoMax) + '</span>' +
+                '<span class="ability-tag">DEF ' + escapeHtml(b.defesa) + '</span>' +
+                '<span class="ability-tag">Nív ' + escapeHtml(b.nivelAlma || 1) + '</span>' +
+                '<span class="ability-tag">' + habCount + ' hab.</span>' +
+              '</div>' +
+              '<div class="bank-card-actions">' +
+                '<button type="button" class="btn-primary btn-sm" data-bank-spawn="' + escapeHtml(b.bankId) + '">+ Em Cena</button>' +
+                '<button type="button" class="btn-secondary btn-sm" data-bank-spawn-summon="' + escapeHtml(b.bankId) + '" title="Invocar e designar ao jogador selecionado acima">+ Invocação</button>' +
+                '<button type="button" class="btn-ghost btn-sm btn-danger-subtle" data-bank-delete="' + escapeHtml(b.bankId) + '">Excluir</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('')
+      : '<span class="empty-hint">Nenhuma ficha encontrada no banco com este filtro.</span>';
+  }
+
   function loadRawState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -104,6 +394,23 @@
     } catch (_err) {
       return null;
     }
+  }
+
+  function normalizeConditionList(condList) {
+    return Array.isArray(condList) ? condList.filter(Boolean).map(function (cond) {
+      const preset = DATA.CONDICOES_PRESETS.find(function (p) { return p.nome === cond.nome; });
+      return Object.assign({}, preset ? {
+        dotFormula: preset.dotFormula || '',
+        rollEffect: preset.rollEffect || '',
+        rollPenalty: preset.rollPenalty || 0,
+        consumeOnRoll: Boolean(preset.consumeOnRoll),
+        stackable: Boolean(preset.stackable),
+        maxStacks: preset.maxStacks || 0,
+        damageReduction: preset.damageReduction || 0,
+        blocksActions: Boolean(preset.blocksActions),
+        icone: preset.icone || 'star'
+      } : {}, cond);
+    }) : [];
   }
 
   function normalizeState(raw) {
@@ -122,7 +429,7 @@
     merged.animationsEnabled = raw.animationsEnabled !== undefined ? Boolean(raw.animationsEnabled) : true;
     merged.reactionPopupEnabled = raw.reactionPopupEnabled !== undefined ? Boolean(raw.reactionPopupEnabled) : true;
     merged.selectedRollAttr = raw.selectedRollAttr || 'intelecto';
-    merged.skillBonus = Number(raw.skillBonus) || 0;
+    merged.skillBonus = (raw.skillBonus === 'auto' || raw.skillBonus === undefined) ? 'auto' : (Number.isFinite(Number(raw.skillBonus)) ? Number(raw.skillBonus) : 'auto');
     merged.zombarReiMode = raw.zombarReiMode === 'menos10' ? 'menos10' : 'dano';
     merged.selectedAbilityId = typeof raw.selectedAbilityId === 'string' ? raw.selectedAbilityId : null;
     merged.delayedAttacks = Array.isArray(raw.delayedAttacks) ? raw.delayedAttacks : [];
@@ -137,32 +444,22 @@
       copy.subclasse = typeof copy.subclasse === 'string' ? copy.subclasse : '';
       copy.resistenciaFisica = Math.max(0, Number(copy.resistenciaFisica) || 0);
       copy.movimentosLentos = Boolean(copy.movimentosLentos);
+      copy.playerEmail = normalizeEmail(copy.playerEmail);
+      copy.playerPassword = typeof copy.playerPassword === 'string' ? copy.playerPassword.trim() : '';
       copy.avatarSize = Math.max(56, Math.min(160, Number(copy.avatarSize) || 72));
       copy.avatarZoom = Math.max(100, Math.min(220, Number(copy.avatarZoom) || 100));
       copy.avatarPosX = Number.isFinite(Number(copy.avatarPosX)) ? Math.max(0, Math.min(100, Number(copy.avatarPosX))) : 50;
       copy.avatarPosY = Number.isFinite(Number(copy.avatarPosY)) ? Math.max(0, Math.min(100, Number(copy.avatarPosY))) : 50;
       copy.avatarFit = copy.avatarFit === 'contain' ? 'contain' : 'cover';
       copy.lastAbilityPeCost = Number.isFinite(copy.lastAbilityPeCost) ? copy.lastAbilityPeCost : null;
+      copy.manobraWindowOpen = Boolean(copy.manobraWindowOpen);
       if (typeof copy.manobrasMax === 'number') {
         copy.manobras = Math.max(0, Math.min(copy.manobrasMax, Number(copy.manobras ?? copy.manobrasMax)));
       }
-      copy.condicoes = Array.isArray(copy.condicoes) ? copy.condicoes.map(function (cond) {
-        const preset = DATA.CONDICOES_PRESETS.find(function (p) { return p.nome === cond.nome; });
-        return Object.assign({}, preset ? {
-          dotFormula: preset.dotFormula || '',
-          rollEffect: preset.rollEffect || '',
-          rollPenalty: preset.rollPenalty || 0,
-          consumeOnRoll: Boolean(preset.consumeOnRoll),
-          stackable: Boolean(preset.stackable),
-          maxStacks: preset.maxStacks || 0,
-          damageReduction: preset.damageReduction || 0,
-          blocksActions: Boolean(preset.blocksActions),
-          icone: preset.icone || 'star'
-        } : {}, cond);
-      }) : [];
+      copy.condicoes = normalizeConditionList(copy.condicoes);
 
       copy.habilidades = Array.isArray(copy.habilidades) ? copy.habilidades.map(function (hab) {
-        return Object.assign({
+        const normalized = Object.assign({
           icone: hab.isDefensiveReaction ? 'shield' : (hab.isExtendEffect ? 'hourglass' : 'sparkle'),
           animacao: hab.isDefensiveReaction ? 'escudo' : (hab.isExtendEffect ? 'prolongar' : 'arcano'),
           requerAtaque: false,
@@ -173,8 +470,22 @@
           isPassive: false,
           isAoE: false,
           delayedTelegraph: false,
+          isNarrativeOnly: false,
+          applyConditionToSelf: false,
           damageType: 'fisico'
         }, hab);
+        if (normalized.specialMechanic === 'lenhador_dobrar') {
+          normalized.formula = '';
+          normalized.requerAtaque = false;
+          normalized.isNarrativeOnly = true;
+          if (normalized.acao === 'livre') normalized.acao = 'principal';
+        }
+        if (normalized.id === 'hab-dux-juramento' || String(normalized.nome || '').toLowerCase() === 'juramento escarlate') {
+          normalized.condicaoAplicada = 'Juramento Escarlate';
+          normalized.duracaoTurnos = 5;
+          normalized.applyConditionToSelf = true;
+        }
+        return normalized;
       }) : [];
 
       copy.moedas = Number.isFinite(Number(copy.moedas)) ? Math.max(0, Number(copy.moedas)) : 0;
@@ -254,11 +565,227 @@
     };
   }
 
+  let lastBroadcastResourcesSig = '';
+
   function buildSyncPayload() {
     return {
+      senderCharId: isPlayerView() ? session.playerCharId : null,
       shared: extractSharedState(),
       pendingReaction: pendingIncomingAttack ? deepClone(pendingIncomingAttack) : null
     };
+  }
+
+  function buildResourcePatchPayload() {
+    return {
+      syncRev: Number(state.syncRev) || 1,
+      ts: Date.now(),
+      resources: state.characters.map(function (c) {
+        return {
+          id: c.id,
+          vida: Number(c.vida) || 0,
+          vidaMax: Number(c.vidaMax) || 1,
+          espirito: Number(c.espirito) || 0,
+          espiritoMax: Number(c.espiritoMax) || 0,
+          alma: Number(c.alma) || 0,
+          almaMax: Number(c.almaMax) || 5,
+          condicoes: deepClone(c.condicoes || [])
+        };
+      })
+    };
+  }
+
+  function snapshotCharResources(chars) {
+    const map = Object.create(null);
+    (Array.isArray(chars) ? chars : []).forEach(function (c) {
+      if (!c || !c.id) return;
+      map[c.id] = {
+        vida: Number(c.vida) || 0,
+        espirito: Number(c.espirito) || 0,
+        alma: Number(c.alma) || 0,
+        condicoes: (c.condicoes || []).map(function (cond) {
+          return {
+            id: cond.id || '',
+            nome: cond.nome || '',
+            turnos: Number(cond.turnos) || 0,
+            stacks: Number(cond.stacks) || 1
+          };
+        })
+      };
+    });
+    return map;
+  }
+
+  function pulseConditionsUi() {
+    [els.conditionsList, els.hudConditionsStrip].forEach(function (el) {
+      if (!el) return;
+      el.classList.remove('is-live-pulse');
+      void el.offsetWidth;
+      el.classList.add('is-live-pulse');
+      clearTimeout(el._liveCondTimer);
+      el._liveCondTimer = setTimeout(function () {
+        el.classList.remove('is-live-pulse');
+      }, 650);
+    });
+  }
+
+  function pulseResourceUi(resKey, diff) {
+    if (!diff) return;
+    const targets = resKey === 'vida'
+      ? [els.vidaFill, els.vidaText, els.hudVidaText]
+      : (resKey === 'espirito' ? [els.espiritoFill, els.espiritoText, els.hudEspiritoText] : []);
+    const dirClass = diff > 0 ? 'is-delta-up' : 'is-delta-down';
+    targets.forEach(function (el) {
+      if (!el) return;
+      el.classList.remove('is-live-pulse', 'is-delta-up', 'is-delta-down');
+      void el.offsetWidth;
+      el.classList.add('is-live-pulse', dirClass);
+      clearTimeout(el._livePulseTimer);
+      el._livePulseTimer = setTimeout(function () {
+        el.classList.remove('is-live-pulse', 'is-delta-up', 'is-delta-down');
+      }, 650);
+    });
+  }
+
+  function collectResourceChanges(prevMap) {
+    let selectedVidaDiff = 0;
+    let selectedPeDiff = 0;
+    let selectedCondChanged = false;
+    const condToasts = [];
+    if (!prevMap) {
+      return { selectedVidaDiff: 0, selectedPeDiff: 0, selectedCondChanged: false, condToasts: [] };
+    }
+
+    state.characters.forEach(function (c) {
+      if (!c || !c.id || !prevMap[c.id]) return;
+      const prev = prevMap[c.id];
+      const vidaDiff = (Number(c.vida) || 0) - prev.vida;
+      const peDiff = (Number(c.espirito) || 0) - prev.espirito;
+
+      if (c.id === state.selectedId) {
+        selectedVidaDiff = vidaDiff;
+        selectedPeDiff = peDiff;
+      }
+
+      const prevConds = prev.condicoes || [];
+      const nextConds = c.condicoes || [];
+      const prevSig = JSON.stringify(prevConds);
+      const nextSig = JSON.stringify(nextConds.map(function (cond) {
+        return {
+          id: cond.id || '',
+          nome: cond.nome || '',
+          turnos: Number(cond.turnos) || 0,
+          stacks: Number(cond.stacks) || 1
+        };
+      }));
+      let condBadgeText = '';
+      if (prevSig !== nextSig) {
+        if (c.id === state.selectedId) selectedCondChanged = true;
+        const added = nextConds.filter(function (nc) {
+          const pc = prevConds.find(function (x) { return (x.id && x.id === nc.id) || x.nome === nc.nome; });
+          return !pc || (Number(nc.stacks) || 1) > (Number(pc.stacks) || 1);
+        });
+        const removed = prevConds.filter(function (pc) {
+          return !nextConds.some(function (nc) { return (pc.id && pc.id === nc.id) || nc.nome === pc.nome; });
+        });
+        if (added.length > 0) {
+          const first = added[0];
+          condBadgeText = '+ ' + first.nome;
+          if (condToasts.length < 2) {
+            condToasts.push('Condição em ' + c.nome + ': +' + first.nome + ' (' + (first.turnos || 1) + 't)');
+          }
+        } else if (removed.length > 0) {
+          condBadgeText = '- ' + removed[0].nome;
+          if (condToasts.length < 2) {
+            condToasts.push('Condição encerrada em ' + c.nome + ': ' + removed[0].nome);
+          }
+        }
+      }
+
+      if (!shouldHideCharStats(c)) {
+        if (vidaDiff !== 0 && peDiff !== 0) {
+          const vText = (vidaDiff > 0 ? '+' : '') + vidaDiff + ' PV';
+          const pText = (peDiff > 0 ? '+' : '') + peDiff + ' PE';
+          queueFloatingNumber(c.id, vText + ' • ' + pText, vidaDiff > 0 ? 'heal' : 'dmg');
+          return;
+        }
+        if (vidaDiff !== 0) {
+          queueFloatingNumber(c.id, (vidaDiff > 0 ? '+' : '') + vidaDiff + ' PV', vidaDiff > 0 ? 'heal' : 'dmg');
+          return;
+        }
+        if (peDiff !== 0) {
+          queueFloatingNumber(c.id, (peDiff > 0 ? '+' : '') + peDiff + ' PE', 'pe');
+          return;
+        }
+      }
+
+      if (condBadgeText) {
+        queueFloatingNumber(c.id, condBadgeText, 'cond');
+      }
+    });
+
+    return {
+      selectedVidaDiff: selectedVidaDiff,
+      selectedPeDiff: selectedPeDiff,
+      selectedCondChanged: selectedCondChanged,
+      condToasts: condToasts
+    };
+  }
+
+  function applyResourcePatch(patch) {
+    if (!patch || !Array.isArray(patch.resources)) return;
+    const prevMap = snapshotCharResources(state.characters);
+    const byId = Object.create(null);
+    patch.resources.forEach(function (item) {
+      if (item && item.id) byId[item.id] = item;
+    });
+
+    let changed = false;
+    isApplyingRemoteSync = true;
+    try {
+      state.characters.forEach(function (c) {
+        const item = byId[c.id];
+        if (!item) return;
+        const nextVidaMax = Math.max(1, Number(item.vidaMax) || Number(c.vidaMax) || 1);
+        const nextPeMax = Math.max(0, Number.isFinite(Number(item.espiritoMax)) ? Number(item.espiritoMax) : Number(c.espiritoMax) || 0);
+        const nextAlmaMax = Math.max(0, Number.isFinite(Number(item.almaMax)) ? Number(item.almaMax) : Number(c.almaMax) || 5);
+        const nextVida = Math.max(0, Math.min(nextVidaMax, Number(item.vida) || 0));
+        const nextPe = Math.max(0, Math.min(nextPeMax, Number(item.espirito) || 0));
+        const nextAlma = Math.max(0, Math.min(nextAlmaMax, Number(item.alma) || 0));
+
+        if (c.vida !== nextVida || c.vidaMax !== nextVidaMax || c.espirito !== nextPe || c.espiritoMax !== nextPeMax || c.alma !== nextAlma || c.almaMax !== nextAlmaMax) {
+          c.vidaMax = nextVidaMax;
+          c.vida = nextVida;
+          c.espiritoMax = nextPeMax;
+          c.espirito = nextPe;
+          c.almaMax = nextAlmaMax;
+          c.alma = nextAlma;
+          changed = true;
+        }
+
+        if (Array.isArray(item.condicoes)) {
+          const nextConds = normalizeConditionList(item.condicoes);
+          if (JSON.stringify(c.condicoes || []) !== JSON.stringify(nextConds)) {
+            c.condicoes = nextConds;
+            changed = true;
+          }
+        }
+      });
+
+      if (Number(patch.syncRev) > Number(state.syncRev || 0)) {
+        state.syncRev = Number(patch.syncRev);
+      }
+
+      if (!changed) return;
+      const deltas = collectResourceChanges(prevMap);
+      saveState({ localOnly: true });
+      renderAll();
+      if (deltas.selectedVidaDiff) pulseResourceUi('vida', deltas.selectedVidaDiff);
+      if (deltas.selectedPeDiff) pulseResourceUi('espirito', deltas.selectedPeDiff);
+      if (deltas.selectedCondChanged) pulseConditionsUi();
+      deltas.condToasts.forEach(function (msg) { showToast(msg); });
+    } finally {
+      isApplyingRemoteSync = false;
+    }
   }
 
   function refreshReactionModalAfterSync() {
@@ -279,8 +806,11 @@
     openNextReactionPopup();
   }
 
-  function applySharedState(remoteShared, remotePendingReaction) {
+  function applySharedState(remoteShared, remotePendingReaction, opts) {
     if (!remoteShared || !Array.isArray(remoteShared.characters)) return;
+    const prevActiveTurnId = state.activeTurnId;
+    const prevResourceMap = snapshotCharResources(state.characters);
+    const skipStorageWrite = Boolean(opts && opts.skipStorageWrite);
     isApplyingRemoteSync = true;
     try {
       const merged = normalizeState(Object.assign({}, state, remoteShared, {
@@ -298,10 +828,21 @@
         gmGridOpen: state.gmGridOpen
       }));
       state = merged;
+      const deltas = collectResourceChanges(prevResourceMap);
       pendingIncomingAttack = remotePendingReaction ? deepClone(remotePendingReaction) : null;
-      saveState({ localOnly: true });
+      saveState({ localOnly: true, skipStorageWrite: skipStorageWrite });
       refreshReactionModalAfterSync();
       renderAll();
+      if (deltas.selectedVidaDiff) pulseResourceUi('vida', deltas.selectedVidaDiff);
+      if (deltas.selectedPeDiff) pulseResourceUi('espirito', deltas.selectedPeDiff);
+      if (deltas.selectedCondChanged) pulseConditionsUi();
+      deltas.condToasts.forEach(function (msg) { showToast(msg); });
+      if (isPlayerView() && state.activeTurnId && state.activeTurnId !== prevActiveTurnId) {
+        const nextTurnChar = getChar(state.activeTurnId);
+        if (nextTurnChar && isOwnedBySessionPlayer(nextTurnChar)) {
+          showToast('É o seu turno! (' + nextTurnChar.nome + ')');
+        }
+      }
     } finally {
       isApplyingRemoteSync = false;
     }
@@ -314,6 +855,7 @@
     if (els.syncStatusPill) {
       els.syncStatusPill.className = 'sync-status-pill ' + cls;
       els.syncStatusPill.textContent = lastSyncStatus.statusText || (st === 'online' ? ('Sala ' + activeRoomCode) : 'Offline');
+      els.syncStatusPill.title = 'Clique para sincronizar PV/PE agora';
     }
     if (els.loginSyncStatus) {
       els.loginSyncStatus.className = 'sync-status-hint ' + cls;
@@ -335,12 +877,73 @@
       getPayload: function () { return buildSyncPayload(); },
       onPlayerSync: function (payload) {
         if (!payload || !payload.shared) return;
-        applySharedState(payload.shared, payload.pendingReaction);
+        const senderId = payload.senderCharId || null;
+        const incomingShared = deepClone(payload.shared);
+        const playerAdvancedRound = Number(incomingShared.round) > Number(state.round);
+        if (playerAdvancedRound) {
+          startNextRound();
+          incomingShared.round = state.round;
+          incomingShared.logs = deepClone(state.logs);
+        }
+        if (Array.isArray(incomingShared.characters)) {
+          incomingShared.characters = incomingShared.characters.map(function (rc) {
+            if (!rc) return null;
+            const localChar = getChar(rc.id);
+            if (!localChar) return null;
+            const isSenderOwned = Boolean(senderId && rc.tipo !== 'enemy' && (rc.id === senderId || rc.donoId === senderId));
+            if (!isSenderOwned || playerAdvancedRound) {
+              const incomingPe = Number(rc.espirito);
+              const nextPe = (!playerAdvancedRound && rc.tipo !== 'enemy' && Number.isFinite(incomingPe) && incomingPe > Number(localChar.espirito || 0))
+                ? Math.max(0, Math.min(localChar.espiritoMax, incomingPe))
+                : localChar.espirito;
+              return Object.assign({}, deepClone(localChar), {
+                vida: playerAdvancedRound
+                  ? localChar.vida
+                  : (Number.isFinite(Number(rc.vida)) ? Math.max(0, Math.min(localChar.vidaMax, Number(rc.vida))) : localChar.vida),
+                espirito: playerAdvancedRound ? localChar.espirito : nextPe,
+                condicoes: playerAdvancedRound
+                  ? localChar.condicoes
+                  : (Array.isArray(rc.condicoes) ? rc.condicoes : localChar.condicoes)
+              });
+            }
+            return Object.assign({}, rc, {
+              nome: localChar.nome,
+              tipo: localChar.tipo,
+              donoId: localChar.donoId,
+              classe: localChar.classe,
+              subclasse: localChar.subclasse,
+              origem: localChar.origem,
+              defesa: localChar.defesa,
+              vidaMax: localChar.vidaMax,
+              espiritoMax: localChar.espiritoMax,
+              almaMax: localChar.almaMax,
+              nivelAlma: localChar.nivelAlma,
+              bonusProficiencia: localChar.bonusProficiencia,
+              resistenciaFisica: localChar.resistenciaFisica,
+              movimentosLentos: localChar.movimentosLentos,
+              visivelEmCombate: localChar.visivelEmCombate,
+              playerEmail: localChar.playerEmail,
+              playerPassword: localChar.playerPassword,
+              atributos: deepClone(localChar.atributos),
+              pericias: deepClone(localChar.pericias),
+              habilidades: deepClone(localChar.habilidades),
+              manobrasMax: localChar.manobrasMax
+            });
+          }).filter(Boolean);
+        }
+        applySharedState(incomingShared, payload.pendingReaction);
+        const hostPatch = buildResourcePatchPayload();
+        lastBroadcastResourcesSig = JSON.stringify(hostPatch.resources);
+        SYNC.broadcastResourcePatch(hostPatch);
         SYNC.broadcastState(buildSyncPayload());
       },
       onReactionChoice: function (msg) {
         if (!msg || !pendingIncomingAttack || pendingIncomingAttack.targetIdsQueue.length === 0) return;
-        if (msg.defenderId && pendingIncomingAttack.targetIdsQueue[0] !== msg.defenderId) return;
+        const nextDefId = pendingIncomingAttack.targetIdsQueue[0];
+        const defender = getChar(nextDefId);
+        if (!defender || defender.tipo === 'enemy') return;
+        if (msg.defenderId && nextDefId !== msg.defenderId) return;
+        if (msg.senderCharId && defender.id !== msg.senderCharId && defender.donoId !== msg.senderCharId) return;
         resolveDefenseReaction(msg.choice || 'skip', false, { useSpecialBlock: msg.useSpecialBlock });
       },
       onFxEvent: function (ev) {
@@ -364,6 +967,9 @@
       els.loginPlayerRoomCode.value = activeRoomCode;
     }
     SYNC.connectClient(activeRoomCode, {
+      onResourcePatch: function (patch) {
+        applyResourcePatch(patch);
+      },
       onStateSync: function (payload) {
         if (!payload || !payload.shared) return;
         applySharedState(payload.shared, payload.pendingReaction);
@@ -386,18 +992,84 @@
     }
   }
 
+  function isCharDead(c) {
+    return Boolean(c && Number(c.vida) <= 0);
+  }
+
+  function getWaitingTurnBlocker() {
+    if (!isPlayerView()) return null;
+    const activeTurn = getChar(state.activeTurnId);
+    if (activeTurn && !isOwnedBySessionPlayer(activeTurn)) {
+      return activeTurn;
+    }
+    return null;
+  }
+
+  function blockIfWaitingTurn() {
+    const blocker = getWaitingTurnBlocker();
+    if (!blocker) return false;
+    showToast('Aguardando a sua vez (turno de ' + blocker.nome + ').', true);
+    return true;
+  }
+
+  function passTurnRandomlyFromDead(deadChar) {
+    if (!deadChar) return;
+    deadChar.jaAgiu = true;
+    deadChar.manobraWindowOpen = false;
+    const livingVisible = state.characters.filter(function (c) {
+      return !isCharDead(c) && c.visivelEmCombate !== false;
+    });
+    let candidates = livingVisible.filter(function (c) { return !c.jaAgiu; });
+    if (candidates.length === 0 && livingVisible.length > 0) {
+      startNextRound();
+      candidates = state.characters.filter(function (c) {
+        return !isCharDead(c) && c.visivelEmCombate !== false && !c.jaAgiu;
+      });
+    }
+    if (candidates.length > 0) {
+      const nextChar = candidates[Math.floor(Math.random() * candidates.length)];
+      state.activeTurnId = nextChar.id;
+      if (!isPlayerView() && state.selectedId === deadChar.id) {
+        state.selectedId = nextChar.id;
+      }
+      addLog('<strong>' + escapeHtml(deadChar.nome) + '</strong> foi derrotado (0 PV) e passou a vez aleatoriamente para <strong>' + escapeHtml(nextChar.nome) + '</strong>!', 'turn');
+      showToast(deadChar.nome + ' foi derrotado! Vez passou aleatoriamente para ' + nextChar.nome + '.');
+    } else {
+      state.activeTurnId = null;
+    }
+  }
+
+  function ensureActiveTurnNotDead() {
+    const active = getChar(state.activeTurnId);
+    if (active && isCharDead(active)) {
+      passTurnRandomlyFromDead(active);
+      return true;
+    }
+    return false;
+  }
+
   function saveState(opts) {
     const localOnly = Boolean(opts && opts.localOnly);
+    const skipStorageWrite = Boolean(opts && opts.skipStorageWrite);
     if (!isApplyingRemoteSync && !localOnly) {
+      ensureActiveTurnNotDead();
       state.syncRev = (Number(state.syncRev) || 0) + 1;
     }
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (err) {
-      showToast('Aviso: limite de armazenamento atingido (' + err.message + ').', true);
+    if (!skipStorageWrite) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (err) {
+        showToast('Aviso: limite de armazenamento atingido (' + err.message + ').', true);
+      }
     }
     if (!isApplyingRemoteSync && !localOnly && SYNC && session.loggedIn) {
       if (session.role === 'gm') {
+        const resPatch = buildResourcePatchPayload();
+        const sig = JSON.stringify(resPatch.resources);
+        if (sig !== lastBroadcastResourcesSig) {
+          lastBroadcastResourcesSig = sig;
+          SYNC.broadcastResourcePatch(resPatch);
+        }
         SYNC.broadcastState(buildSyncPayload());
       } else if (session.role === 'player') {
         SYNC.sendPlayerSync(buildSyncPayload());
@@ -425,6 +1097,10 @@
     setTimeout(function () { node.remove(); }, 3400);
   }
 
+  function normalizeEmail(raw) {
+    return String(raw || '').trim().toLowerCase();
+  }
+
   function isPlayerView() {
     return session.loggedIn && session.role === 'player';
   }
@@ -432,13 +1108,20 @@
   function isOwnedBySessionPlayer(c) {
     if (!c) return false;
     if (!isPlayerView()) return true;
-    return c.id === session.playerCharId || c.donoId === session.playerCharId;
+    if (c.tipo === 'enemy') return false;
+    if (c.id === session.playerCharId || c.donoId === session.playerCharId) return true;
+    if (session.playerEmail && normalizeEmail(c.playerEmail) === normalizeEmail(session.playerEmail)) return true;
+    return false;
+  }
+
+  function shouldHideCharStats(c) {
+    return isPlayerView() && !isOwnedBySessionPlayer(c);
   }
 
   function getVisibleCharacters() {
     if (!isPlayerView()) return state.characters;
     return state.characters.filter(function (c) {
-      return isOwnedBySessionPlayer(c) || (c.tipo === 'enemy' && c.visivelEmCombate !== false);
+      return isOwnedBySessionPlayer(c) || (c.tipo === 'player' && !c.donoId) || c.visivelEmCombate !== false;
     });
   }
 
@@ -616,6 +1299,27 @@
 
   function getProficiencyBonus(char) {
     return DATA.getProficiencyByLevel(char ? char.nivelAlma : 1);
+  }
+
+  function getEffectiveSkillBonus(char) {
+    if (isPlayerView()) {
+      return getProficiencyBonus(char);
+    }
+    if (state.skillBonus === 'auto' || state.skillBonus === undefined || !Number.isFinite(Number(state.skillBonus))) {
+      return getProficiencyBonus(char);
+    }
+    return Number(state.skillBonus) || 0;
+  }
+
+  function isManeuverAbility(hab) {
+    if (!hab) return false;
+    return hab.grupoCarga === 'manobras' || /^manobra:/i.test(String(hab.nome || '').trim());
+  }
+
+  function isPhysicalAttackAbility(hab) {
+    if (!hab || !hab.requerAtaque || isManeuverAbility(hab)) return false;
+    if ((hab.damageType || 'fisico') === 'psiquico') return false;
+    return Boolean(hab.isWeaponItem || hab.categoria === 'Combate' || hab.atributoAtaque === 'fisico' || hab.atributoAtaque === 'acuidade');
   }
 
   function hasPersistenciaSkill(char) {
@@ -954,29 +1658,30 @@
       'fxStage', 'diceAnimOverlay',
       'loginScreen', 'btnLoginThemeToggle', 'loginTabSwitch',
       'loginGmPanel', 'loginGmRoomCode', 'loginGmPassword', 'loginGmHint', 'btnLoginGm',
-      'loginPlayerPanel', 'loginPlayerRoomCode', 'btnConnectRoom', 'loginSyncStatus', 'loginPlayerList',
+      'loginPlayerPanel', 'loginPlayerRoomCode', 'btnConnectRoom', 'loginSyncStatus',
+      'loginPlayerEmail', 'loginPlayerPassword', 'btnLoginPlayerEmail', 'loginPlayerList',
       'appShell',
       'roundBadge', 'popcornProgress', 'turnStatusText', 'initiativeStrip',
-      'btnRollInitiative', 'btnResetRound', 'btnToggleGmGrid', 'btnOpenMasterConfig',
+      'btnRollInitiative', 'btnResetRound', 'btnToggleGmGrid', 'btnOpenSheetBank', 'btnOpenMasterConfig',
       'btnOpenClasses', 'btnOpenRules', 'btnToggleLightDark', 'syncStatusPill', 'btnCopyInviteLink', 'sessionBadge', 'btnLogout',
-      'partyGroupList', 'enemyGroupList', 'btnAddPlayer', 'btnAddEnemy',
+      'partyGroupList', 'enemyGroupList', 'btnAddSummon', 'btnAddPlayer', 'btnAddEnemy',
       'gmOverviewPanel', 'btnCloseGmGrid', 'gmOverviewGrid',
       'emptyWorkspaceState', 'btnEmptyAddPlayer', 'btnEmptyAddEnemy', 'btnEmptyImport', 'btnEmptyLoadSample',
       'mainStage',
       'sheetPortrait', 'btnQuickPortraitUpload', 'quickPortraitInput',
       'sheetName', 'sheetClassBadge', 'sheetOrigin', 'sheetNivelAlma', 'sheetProficiencia', 'sheetMundanoWarning',
-      'sheetDefense', 'btnEditChar', 'btnDeleteChar',
-      'vidaText', 'vidaFill', 'espiritoText', 'espiritoFill', 'almaText', 'almaGems',
+      'sheetDefense', 'btnCopyPlayerLink', 'btnSaveSheetToBank', 'btnEditChar', 'btnDeleteChar',
+      'vidaText', 'vidaFill', 'espiritoText', 'espiritoFill', 'almaText', 'almaGems', 'soulActionsBar',
       'autoCondNotice',
       'rollModeGroup', 'toggleSoulD4', 'attributesGrid',
-      'skillRollerPanel', 'skillStepBadge', 'skillBonusSelect', 'btnRollPureAttr', 'skillRollPreview',
+      'skillRollerPanel', 'skillStepBadge', 'skillProfBadge', 'skillBonusSelect', 'btnRollPureAttr', 'skillRollPreview',
       'newSkillName', 'newSkillAttr', 'btnAddSkill', 'skillsList',
       'sheetAbilitiesList',
       'conditionPresetSelect', 'conditionTurnsInput', 'btnAddCondition', 'conditionsList',
       'sheetCoinsText', 'btnOpenAddItem', 'equippedSlotsGrid', 'inventoryList',
       'attackerNameBadge', 'selectedAbilityCard', 'targetSelect', 'btnAddTarget', 'selectedTargetsBar',
       'combatActionType', 'chkSpendAction', 'chkAutoApplyDamage', 'chkEnableAnims', 'chkReactionPopup',
-      'targetInfoBadge', 'btnExecuteSelectedAbility', 'abilityExecHint',
+      'targetInfoBadge', 'gmDiceFudgeBar', 'chkGmFudgeOnce', 'btnExecuteSelectedAbility', 'abilityExecHint',
       'attackBonusSelect', 'attackCustomMod', 'btnRollAttack', 'attackResultBox',
       'damageFormulaInput', 'btnRollDamage', 'pendingDamageActions', 'btnApplyDamage', 'btnApplyHeal', 'damageResultBox',
       'reactionBanner', 'delayedAttackBanner', 'customDiceInput', 'btnRollCustomDice', 'quickRollResult',
@@ -993,7 +1698,7 @@
       'charVidaMax', 'charEspiritoMax', 'charAlma', 'charAlmaMax', 'charNivelAlma', 'charBonusProf', 'charResFisica', 'charMovimentosLentos', 'charDefesa',
       'attrFisico', 'attrPresenca', 'attrIntelecto', 'attrAcuidade', 'attrImpulso',
       'actPrincipalMax', 'actBonusMax', 'actReacaoMax', 'charAvatarPreset', 'charAvatarUpload', 'charAvatarUrl',
-      'charDonoSelect', 'charVisivelCombate',
+      'charDonoSelect', 'charVisivelCombate', 'charPlayerEmail', 'charPlayerPassword',
       'charPericiasInput', 'btnAddAbilityDraft', 'abilityDraftList',
       'modalInitiativePicker', 'pickerPromptText', 'pickerChoicesList', 'btnForceNextRound',
       'modalCritical', 'critContextText', 'btnCritExtraDie', 'critConditionType', 'critBodyPart',
@@ -1002,7 +1707,7 @@
       'modalAddItem', 'addItemForm', 'itemPresetSelect', 'btnFillItemPreset',
       'itemNome', 'itemTipo', 'itemIcone', 'itemQtd', 'itemBonusDefesa', 'itemBonusAtributo',
       'itemBonusValor', 'itemFormula', 'itemTipoEfeito', 'itemAtributoAtaque', 'itemEquipado', 'itemDesc',
-      'modalDefenseReaction', 'reactionModalTitle', 'reactionPipsBadge', 'reactionMatchupBox',
+      'modalDefenseReaction', 'reactionModalTitle', 'reactionPipsBadge', 'reactionMatchupBox', 'gmReactFudgeBar',
       'btnReactDodge', 'reactDodgeDesc', 'btnReactDefend', 'reactDefendDesc',
       'btnReactCounter', 'reactCounterDesc', 'reactSpecialBlockWrap', 'chkUseSpecialBlock', 'reactSpecialBlockText',
       'reactionNoPipHint', 'btnReactSkip', 'reactSkipDesc',
@@ -1010,6 +1715,8 @@
       'photoSizeRange', 'photoSizeValue', 'photoZoomRange', 'photoZoomValue',
       'photoPosXRange', 'photoPosXValue', 'photoPosYRange', 'photoPosYValue',
       'photoFitSelect', 'btnResetPhotoAdjust', 'btnSavePhotoAdjust',
+      'modalSheetBank', 'bankSearchInput', 'bankFilterTabs', 'btnBankSaveCurrent',
+      'btnExportBankJson', 'btnImportBankJson', 'importBankFileInput', 'bankAssignPlayerSelect', 'sheetBankGrid',
       'toastContainer'
     ];
     ids.forEach(function (id) {
@@ -1069,22 +1776,34 @@
     if (els.loginPlayerRoomCode && !els.loginPlayerRoomCode.value) {
       els.loginPlayerRoomCode.value = activeRoomCode;
     }
+    if (els.loginPlayerEmail && !els.loginPlayerEmail.value) {
+      try {
+        els.loginPlayerEmail.value = localStorage.getItem(LAST_PLAYER_EMAIL_KEY) || '';
+      } catch (_e) {}
+    }
     updateSyncStatusUi();
 
-    const players = state.characters.filter(function (c) { return c.tipo !== 'enemy'; });
-    els.loginPlayerList.innerHTML = players.length
-      ? players.map(function (p) {
+    const allPlayers = state.characters.filter(function (c) { return c.tipo === 'player' && !c.donoId; });
+    const scopedPlayers = designatedCharId
+      ? allPlayers.filter(function (c) { return c.id === designatedCharId; })
+      : allPlayers;
+    const unassignedPlayers = scopedPlayers.filter(function (c) { return !normalizeEmail(c.playerEmail); });
+    const hasEmailProtected = scopedPlayers.some(function (c) { return Boolean(normalizeEmail(c.playerEmail)); });
+
+    els.loginPlayerList.innerHTML = unassignedPlayers.length
+      ? unassignedPlayers.map(function (p) {
+          const isDesig = designatedCharId && p.id === designatedCharId;
           return (
             '<button type="button" class="login-player-card" data-login-player="' + escapeHtml(p.id) + '">' +
               '<div class="login-player-left">' +
                 '<span class="init-chip-avatar">' + renderAvatarHtml(p) + '</span>' +
-                '<div><strong>' + escapeHtml(p.nome) + '</strong><div class="subtle-hint">' + escapeHtml(p.classe) + ' • Vida ' + p.vida + '/' + p.vidaMax + '</div></div>' +
+                '<div><strong>' + escapeHtml(p.nome) + '</strong><div class="subtle-hint">' + escapeHtml(p.classe) + ' (Sem e-mail)</div></div>' +
               '</div>' +
-              '<span class="soft-pill">Entrar</span>' +
+              '<span class="soft-pill">' + (isDesig ? 'Ficha Designada' : 'Entrar') + '</span>' +
             '</button>'
           );
         }).join('')
-      : '<span class="empty-hint">Aguarde o Mestre criar sua ficha para entrar.</span>';
+      : '<span class="empty-hint">' + (hasEmailProtected ? 'Fichas protegidas por e-mail. Use o campo de e-mail acima para entrar.' : (designatedCharId ? 'Aguardando sincronizar sua ficha designada com o Mestre...' : 'Aguarde o Mestre criar sua ficha para entrar.')) + '</span>';
   }
 
   // ---------- RENDERING ----------
@@ -1099,6 +1818,7 @@
     els.sessionBadge.textContent = isPlayerView()
       ? ('Jogador: ' + (selected ? selected.nome : '—'))
       : 'Mestre';
+    els.sessionBadge.title = isPlayerView() && session.playerEmail ? session.playerEmail : '';
 
     renderTopBar();
     renderPartyRail();
@@ -1111,6 +1831,9 @@
     const showGmGrid = !isPlayerView() && state.gmGridOpen && !isEmpty;
     els.gmOverviewPanel.hidden = !showGmGrid;
     if (showGmGrid) renderGmOverview();
+    if (!isPlayerView() && els.modalSheetBank && !els.modalSheetBank.hidden) {
+      renderSheetBank();
+    }
 
     if (isEmpty || !selected) return;
 
@@ -1150,6 +1873,7 @@
         'init-chip',
         isAct ? 'is-active' : '',
         c.jaAgiu ? 'has-acted' : '',
+        isCharDead(c) ? 'is-dead' : '',
         c.tipo === 'enemy' ? 'is-enemy' : ''
       ].filter(Boolean).join(' ');
       const score = c.iniciativa !== null && c.iniciativa !== undefined ? c.iniciativa : '—';
@@ -1179,22 +1903,38 @@
     pendingFloatPopups = {};
   }
 
+  function renderMiniConditionPills(condicoes, maxCount, gmCharId) {
+    const list = Array.isArray(condicoes) ? condicoes : [];
+    if (list.length === 0) return '';
+    const slice = typeof maxCount === 'number' && maxCount > 0 ? list.slice(0, maxCount) : list;
+    const html = slice.map(function (cond) {
+      const stackTxt = (cond.stacks && cond.stacks > 1) ? (' ×' + cond.stacks) : '';
+      const gmX = gmCharId
+        ? '<button type="button" class="mini-cond-remove" data-gm-remove-cond="' + escapeHtml(gmCharId + ':' + cond.id) + '" title="Remover condição">&times;</button>'
+        : '';
+      return (
+        '<span class="mini-cond-pill" title="' + escapeHtml(cond.nome + stackTxt + ' • ' + (cond.turnos || 0) + 't') + '">' +
+          '<span class="mini-cond-dot" style="background:' + escapeHtml(cond.cor || '#64748b') + '"></span>' +
+          '<span>' + escapeHtml(cond.nome + stackTxt + ' ' + (cond.turnos || 0) + 't') + '</span>' +
+          gmX +
+        '</span>'
+      );
+    }).join('');
+    const extra = list.length - slice.length;
+    return extra > 0 ? (html + '<span class="mini-cond-pill">+' + extra + '</span>') : html;
+  }
+
   function renderPartyCard(c) {
     const selected = getSelectedChar();
     const isSelected = selected && c.id === selected.id;
     const isActiveTurn = c.id === state.activeTurnId;
     const isTargeted = (state.targetIds || []).includes(c.id);
-    const hideEnemyNumbers = isPlayerView() && c.tipo === 'enemy';
+    const hideStats = shouldHideCharStats(c);
 
     const vidaPct = c.vidaMax > 0 ? Math.max(0, Math.min(100, (c.vida / c.vidaMax) * 100)) : 0;
     const pePct = c.espiritoMax > 0 ? Math.max(0, Math.min(100, (c.espirito / c.espiritoMax) * 100)) : 0;
 
-    const statusesHtml = (c.condicoes || []).slice(0, 5).map(function (cond) {
-      return '<span class="status-dot" style="background:' + escapeHtml(cond.cor || '#64748b') + '" title="' +
-        escapeHtml(cond.nome + ' • ' + cond.turnos + 't') + '">' +
-        escapeHtml(cond.nome.slice(0, 1).toUpperCase()) +
-      '</span>';
-    }).join('');
+    const statusesHtml = renderMiniConditionPills(c.condicoes, 4, '');
 
     const popup = pendingFloatPopups[c.id];
     const popupHtml = popup
@@ -1202,12 +1942,17 @@
       : '';
 
     const effDef = getEffectiveDefense(c);
-    const hpText = hideEnemyNumbers ? getEnemyQualitativeStatus(c) : (c.vida + '/' + c.vidaMax);
-    const classSub = hideEnemyNumbers
-      ? ('Estado: ' + getEnemyQualitativeStatus(c))
+    const qualStatus = getEnemyQualitativeStatus(c);
+    const hpText = hideStats ? qualStatus : (c.vida + '/' + c.vidaMax);
+    const classSub = hideStats
+      ? (c.tipo === 'enemy' ? ('Estado: ' + qualStatus) : (c.classe + ' • ' + qualStatus))
       : (c.classe + ' • DEF ' + effDef);
 
     const railPortraitPx = Math.max(44, Math.min(64, Math.round(44 + (((Number(c.avatarSize) || 72) - 72) * 0.22))));
+    const ownerChar = c.donoId ? getChar(c.donoId) : null;
+    const ownerPill = c.donoId
+      ? (' <span class="soft-pill">' + ((isPlayerView() && isOwnedBySessionPlayer(c)) ? 'Sua Invocação' : ('Invoc. de ' + escapeHtml(ownerChar ? ownerChar.nome : 'Jogador'))) + '</span>')
+      : ((isPlayerView() && isOwnedBySessionPlayer(c)) ? ' <span class="soft-pill">Você</span>' : '');
     return (
       '<div class="party-card' +
       (isSelected ? ' is-selected' : '') +
@@ -1221,9 +1966,9 @@
           '<div class="party-card-hp-overlay">' + escapeHtml(hpText) + '</div>' +
         '</div>' +
         '<div class="party-card-meta">' +
-          '<div class="party-card-name">' + escapeHtml(c.nome) + '</div>' +
+          '<div class="party-card-name">' + escapeHtml(c.nome) + ownerPill + '</div>' +
           '<div class="party-card-class">' + escapeHtml(classSub) + '</div>' +
-          (!hideEnemyNumbers ? (
+          (!hideStats ? (
             '<div class="mini-bars">' +
               '<div class="mini-bar-track"><div class="mini-bar-vida" style="width:' + vidaPct + '%"></div></div>' +
               '<div class="mini-bar-track"><div class="mini-bar-pe" style="width:' + pePct + '%"></div></div>' +
@@ -1243,15 +1988,24 @@
   }
 
   function renderGmOverview() {
+    const ownerChoices = state.characters.filter(function (p) { return p.tipo === 'player' && !p.donoId; });
     els.gmOverviewGrid.innerHTML = state.characters.map(function (c) {
+      const roleLabel = c.tipo === 'enemy' ? 'Inimigo' : (c.tipo === 'summon' || c.donoId ? 'Invocação' : 'Jogador');
+      const assignOpts = '<option value="">Nenhum (Só Mestre)</option>' +
+        ownerChoices
+          .filter(function (p) { return p.id !== c.id; })
+          .map(function (p) {
+            return '<option value="' + escapeHtml(p.id) + '"' + (c.donoId === p.id ? ' selected' : '') + '>' + escapeHtml(p.nome) + '</option>';
+          }).join('');
+      const showAssignRow = c.tipo !== 'player' || Boolean(c.donoId);
       return (
         '<div class="gm-card">' +
           '<div class="gm-card-head">' +
             '<div class="gm-card-id">' +
               '<span class="gm-card-avatar">' + renderAvatarHtml(c) + '</span>' +
-              '<div><strong>' + escapeHtml(c.nome) + '</strong><div class="subtle-hint">' + escapeHtml(c.classe) + ' • DEF ' + getEffectiveDefense(c) + '</div></div>' +
+              '<div><strong>' + escapeHtml(c.nome) + '</strong><div class="subtle-hint">' + escapeHtml(c.classe) + ' • DEF ' + getEffectiveDefense(c) + (c.tipo === 'player' && !c.donoId ? (' • ' + escapeHtml(c.playerEmail || 'Sem e-mail')) : '') + '</div></div>' +
             '</div>' +
-            '<span class="soft-pill">' + (c.tipo === 'enemy' ? 'Inimigo' : 'Jogador') + '</span>' +
+            '<span class="soft-pill">' + roleLabel + '</span>' +
           '</div>' +
           '<div class="gm-card-res-row">' +
             '<span class="res-vida">Vida: <strong>' + c.vida + '/' + c.vidaMax + '</strong></span>' +
@@ -1272,9 +2026,18 @@
               '<button type="button" class="btn-step" data-gm-res="' + escapeHtml(c.id) + ':alma:1">+1</button>' +
             '</div>' +
           '</div>' +
+          (c.condicoes && c.condicoes.length ? '<div class="gm-card-conds">' + renderMiniConditionPills(c.condicoes, 8, c.id) + '</div>' : '') +
+          (showAssignRow ? (
+            '<div class="gm-assign-row">' +
+              '<span>Designar a:</span>' +
+              '<select class="gm-assign-select" data-gm-assign="' + escapeHtml(c.id) + '">' + assignOpts + '</select>' +
+            '</div>'
+          ) : '') +
           '<div class="gm-card-footer">' +
             '<span class="subtle-hint">Ações: ' + c.acoes.principal + 'P / ' + c.acoes.bonus + 'B / ' + c.acoes.reacao + 'R</span>' +
             '<div class="inline-adder">' +
+              (c.tipo === 'player' && !c.donoId ? '<button type="button" class="btn-secondary btn-sm" data-gm-copy-link="' + escapeHtml(c.id) + '" title="Copiar link exclusivo desta ficha">Link</button>' : '') +
+              '<button type="button" class="btn-ghost btn-sm" data-gm-save-bank="' + escapeHtml(c.id) + '" title="Salvar esta ficha no Banco">Banco</button>' +
               '<button type="button" class="btn-ghost btn-sm" data-gm-open="' + escapeHtml(c.id) + '">Ficha</button>' +
               '<button type="button" class="btn-secondary btn-sm" data-gm-edit="' + escapeHtml(c.id) + '">Editar</button>' +
             '</div>' +
@@ -1291,6 +2054,9 @@
     }
     if (els.btnAdjustPhotoSize) {
       els.btnAdjustPhotoSize.hidden = isPlayerView() && !isOwnedBySessionPlayer(char);
+    }
+    if (els.btnCopyPlayerLink) {
+      els.btnCopyPlayerLink.hidden = isPlayerView() || char.tipo !== 'player' || Boolean(char.donoId);
     }
     els.sheetName.textContent = char.nome;
     els.sheetClassBadge.textContent = char.subclasse ? (char.subclasse + ' (' + char.classe + ')') : char.classe;
@@ -1322,8 +2088,37 @@
     }
     els.almaGems.innerHTML = gemsHtml.join('');
 
+    if (els.soulActionsBar) {
+      const canControlSoul = !isPlayerView() || isOwnedBySessionPlayer(char);
+      els.soulActionsBar.hidden = !canControlSoul;
+      if (canControlSoul) {
+        const deadChar = isCharDead(char);
+        const waitingTurn = Boolean(getWaitingTurnBlocker());
+        const noAlma = (Number(char.alma) || 0) <= 0;
+        const hasNegCond = (char.condicoes || []).some(function (c) { return c.tipo !== 'positiva'; });
+        els.soulActionsBar.querySelectorAll('[data-soul-use]').forEach(function (btn) {
+          const actionKey = btn.dataset.soulUse;
+          if (actionKey === 'heal_pv') {
+            btn.disabled = deadChar || waitingTurn || noAlma || char.vida >= char.vidaMax;
+          } else if (actionKey === 'heal_pe') {
+            btn.disabled = deadChar || waitingTurn || noAlma || isMundano(char) || char.espirito >= char.espiritoMax;
+          } else if (actionKey === 'clear_cond') {
+            btn.disabled = deadChar || waitingTurn || noAlma || !hasNegCond;
+          } else if (actionKey === 'd4_test') {
+            btn.disabled = deadChar || waitingTurn || (noAlma && !state.useSoulD4);
+            btn.classList.toggle('is-active', Boolean(state.useSoulD4));
+          } else {
+            btn.disabled = deadChar || waitingTurn || noAlma;
+          }
+        });
+      }
+    }
+
     const effMode = getEffectiveRollMode(char);
     const notes = [];
+    const waitingBlocker = getWaitingTurnBlocker();
+    if (waitingBlocker) notes.push('Aguardando a sua vez (turno de ' + waitingBlocker.nome + ')');
+    if (isCharDead(char)) notes.unshift('DERROTADO (0 PV) — Não pode agir');
     if (effMode.reasons.length > 0) notes.push('Condição automática de dado: ' + effMode.reasons.join(', '));
     if ((char.condicoes || []).some(function (c) { return c.blocksActions || c.nome === 'Atordoado'; })) notes.push('Atordoado ativo');
     if ((char.condicoes || []).some(function (c) { return c.damageReduction > 0 || c.nome === 'Protegido'; })) notes.push('Protegido (-2 dano)');
@@ -1356,13 +2151,19 @@
 
     const pickedAttr = DATA.ATRIBUTOS.find(function (a) { return a.key === pickedKey; }) || DATA.ATRIBUTOS[2];
     const pickedVal = getEffectiveAttr(char, pickedAttr.key);
-    const bonus = Number(state.skillBonus) || 0;
-    els.skillBonusSelect.value = String(bonus);
+    const profBonus = getProficiencyBonus(char);
+    const bonus = getEffectiveSkillBonus(char);
+    els.skillBonusSelect.value = state.skillBonus === 'auto' ? 'auto' : String(state.skillBonus);
+    els.skillBonusSelect.disabled = isPlayerView();
+    if (els.skillProfBadge) {
+      els.skillProfBadge.textContent = 'Proficiência ' + formatSigned(profBonus);
+      els.skillProfBadge.hidden = !isPlayerView() && state.skillBonus !== 'auto';
+    }
     els.skillStepBadge.textContent = 'Atributo: ' + pickedAttr.label + ' (' + formatSigned(pickedVal) + ')';
     els.btnRollPureAttr.textContent = 'Rolar só ' + pickedAttr.abbr;
     els.skillRollPreview.textContent =
       'Clique em uma perícia para rolar: 1d20 ' + formatSigned(pickedVal) +
-      ' (' + pickedAttr.abbr + ')' + (bonus ? ' + ' + bonus + ' (Treino)' : '');
+      ' (' + pickedAttr.abbr + ')' + (bonus ? ' + ' + bonus + ' (Proficiência)' : '');
 
     els.skillsList.innerHTML = (char.pericias && char.pericias.length)
       ? char.pericias.map(function (sk, idx) {
@@ -1386,6 +2187,8 @@
     els.sheetAbilitiesList.innerHTML = (char.habilidades && char.habilidades.length)
       ? char.habilidades.map(function (hab) {
           const blockedMundano = isMundano(char) && hab.categoria === 'Arte Secreta';
+          const isManobra = isManeuverAbility(hab);
+          const manobraCls = isManobra ? (char.manobraWindowOpen ? ' is-manobra-ready' : ' is-manobra-locked') : '';
           const isSelectedHab = activeHab && activeHab.id === hab.id;
           const effPe = getEffectiveAbilityPeCost(char, hab, currentTargets);
           const costTag = hab.custoAlma > 0
@@ -1393,7 +2196,7 @@
             : '<span class="ability-tag tag-pe">' + effPe + ' PE</span>';
           const actLabel = formatActionLabel(hab.acao, true);
           return (
-            '<div class="ability-card' + (blockedMundano ? ' is-blocked' : '') + (isSelectedHab ? ' is-selected' : '') + '" data-select-ability="' + escapeHtml(hab.id) + '">' +
+            '<div class="ability-card' + (blockedMundano ? ' is-blocked' : '') + manobraCls + (isSelectedHab ? ' is-selected' : '') + '" data-select-ability="' + escapeHtml(hab.id) + '">' +
               '<div class="ability-card-top">' +
                 '<span class="icon-frame">' + renderIconHtml(hab.icone) + '</span>' +
                 '<div class="ability-card-meta">' +
@@ -1408,7 +2211,11 @@
               '</div>' +
               '<p class="ability-card-desc">' + escapeHtml(blockedMundano ? 'Bloqueado para Mundano.' : (hab.desc || hab.categoria)) + '</p>' +
               '<div class="ability-card-footer">' +
-                '<span class="subtle-hint">' + escapeHtml(hab.condicaoAplicada ? 'Aplica: ' + hab.condicaoAplicada : hab.categoria) + '</span>' +
+                '<span class="subtle-hint">' + escapeHtml(
+                  hab.condicaoAplicada
+                    ? ((hab.applyConditionToSelf ? 'Em si: ' : 'Aplica: ') + hab.condicaoAplicada + (hab.duracaoTurnos ? (' (' + hab.duracaoTurnos + 't)') : ''))
+                    : hab.categoria
+                ) + '</span>' +
                 '<button type="button" class="' + (isSelectedHab ? 'btn-primary' : 'btn-secondary') + ' btn-sm" data-select-ability="' + escapeHtml(hab.id) + '"' + (blockedMundano ? ' disabled' : '') + '>' + (isSelectedHab ? 'Selecionada' : 'Selecionar') + '</button>' +
               '</div>' +
             '</div>'
@@ -1502,6 +2309,8 @@
                '<button type="button" class="cond-btn" data-item-del="' + escapeHtml(it.id) + '" title="Remover item">&times;</button>')
             : '';
 
+          const lockedTurn = isCharDead(char) || Boolean(getWaitingTurnBlocker());
+          const disAttr = lockedTurn ? ' disabled' : '';
           return (
             '<div class="inv-item-card' + (it.equipado ? ' is-equipped' : '') + '">' +
               '<div class="inv-item-left">' +
@@ -1517,9 +2326,9 @@
                 '</div>' +
               '</div>' +
               '<div class="inv-item-actions">' +
-                (isEquipable ? '<button type="button" class="' + (it.equipado ? 'btn-secondary' : 'btn-primary') + ' btn-sm" data-equip-item="' + escapeHtml(it.id) + '">' + (it.equipado ? 'Desequipar' : 'Equipar') + '</button>' : '') +
-                (isConsumable ? '<button type="button" class="btn-success btn-sm" data-use-item="' + escapeHtml(it.id) + '">Usar</button>' : '') +
-                (it.equipado && it.tipo === 'arma' && it.formula ? '<button type="button" class="btn-danger btn-sm" data-use-item="' + escapeHtml(it.id) + '">Atacar</button>' : '') +
+                (isEquipable ? '<button type="button" class="' + (it.equipado ? 'btn-secondary' : 'btn-primary') + ' btn-sm" data-equip-item="' + escapeHtml(it.id) + '"' + disAttr + '>' + (it.equipado ? 'Desequipar' : 'Equipar') + '</button>' : '') +
+                (isConsumable ? '<button type="button" class="btn-success btn-sm" data-use-item="' + escapeHtml(it.id) + '"' + disAttr + '>Usar</button>' : '') +
+                (it.equipado && it.tipo === 'arma' && it.formula ? '<button type="button" class="btn-danger btn-sm" data-use-item="' + escapeHtml(it.id) + '"' + disAttr + '>Atacar</button>' : '') +
                 gmBtns +
               '</div>' +
             '</div>'
@@ -1529,12 +2338,15 @@
   }
 
   function renderCombatPanel(char) {
+    if (isPlayerView() && els.chkSpendAction) {
+      els.chkSpendAction.checked = true;
+    }
     els.attackerNameBadge.textContent = 'Atacante: ' + char.nome;
 
     const visible = getVisibleCharacters();
     els.targetSelect.innerHTML = visible.map(function (c) {
       const tag = c.tipo === 'enemy' ? '[Inimigo]' : '[Aliado]';
-      const hideNums = isPlayerView() && c.tipo === 'enemy';
+      const hideNums = shouldHideCharStats(c);
       const info = hideNums ? getEnemyQualitativeStatus(c) : ('DEF ' + getEffectiveDefense(c) + ' | Vida ' + c.vida + '/' + c.vidaMax);
       return '<option value="' + escapeHtml(c.id) + '"' + (c.id === state.targetId ? ' selected' : '') + '>' +
         escapeHtml(c.nome + ' ' + tag + ' (' + info + ')') +
@@ -1550,10 +2362,12 @@
 
     els.targetInfoBadge.innerHTML = targets.length > 0
       ? targets.map(function (t) {
-          const hideNums = isPlayerView() && t.tipo === 'enemy';
-          return hideNums
+          const hideNums = shouldHideCharStats(t);
+          const condsHtml = renderMiniConditionPills(t.condicoes, 3, '');
+          const base = hideNums
             ? ('<strong>' + escapeHtml(t.nome) + '</strong> (' + escapeHtml(getEnemyQualitativeStatus(t)) + ')')
             : ('<strong>' + escapeHtml(t.nome) + '</strong> (DEF ' + getEffectiveDefense(t) + ' • Vida ' + t.vida + '/' + t.vidaMax + ')');
+          return base + (condsHtml ? (' ' + condsHtml) : '');
         }).join(' &nbsp;|&nbsp; ')
       : 'Selecione um ou mais alvos.';
 
@@ -1583,7 +2397,11 @@
       const missingAlma = char.alma < almaCost;
       const needsManobras = hab.grupoCarga === 'manobras' && typeof char.manobras === 'number';
       const missingManobras = needsManobras && char.manobras <= 0;
-      const needsTarget = Boolean(hab.requerAtaque || hab.specialMechanic === 'escarnecer' || hab.specialMechanic === 'zombar_do_rei' || (hab.tipoEfeito !== 'reducao' && !hab.isExtendEffect && (hab.formula || hab.condicaoAplicada)));
+      const isManobra = isManeuverAbility(hab);
+      const missingAttackForManobra = isManobra && !char.manobraWindowOpen;
+      const isNarr = Boolean(hab.isNarrativeOnly || hab.specialMechanic === 'lenhador_dobrar');
+      const condNeedsTarget = Boolean(hab.condicaoAplicada && !hab.applyConditionToSelf);
+      const needsTarget = !isNarr && Boolean(hab.requerAtaque || hab.specialMechanic === 'escarnecer' || hab.specialMechanic === 'zombar_do_rei' || (hab.tipoEfeito !== 'reducao' && !hab.isExtendEffect && (hab.formula || condNeedsTarget)));
       const missingTarget = needsTarget && targets.length === 0;
       const noZombarMarks = hab.specialMechanic === 'zombar_do_rei' && primaryTarget && targetMarks === 0;
       const hasPipCheck = hab.acao === 'principal' || hab.acao === 'bonus' || hab.acao === 'reacao';
@@ -1631,12 +2449,13 @@
           (hab.isPassive ? '<span class="ability-tag tag-passive">Passiva Ativa</span>' : '<span class="ability-tag">' + escapeHtml(actLabel) + '</span>') +
           (!hab.isPassive ? costTag : '') +
           (needsManobras ? '<span class="ability-tag">Manobras: ' + char.manobras + '/' + (char.manobrasMax || 5) + '</span>' : '') +
+          (isManobra ? (char.manobraWindowOpen ? '<span class="ability-tag tag-heal">Liberada pós-Ataque!</span>' : '<span class="ability-tag tag-cond">Requer Ataque Físico Prévio</span>') : '') +
           (hab.requerAtaque
             ? '<span class="ability-tag">Teste: 1d20 ' + formatSigned(atkMod) + ' (' + attrMeta.abbr + ')</span>'
-            : (!hab.isPassive ? '<span class="ability-tag">Efeito Direto</span>' : '')) +
+            : (isNarr ? '<span class="ability-tag">Uso Narrativo</span>' : (!hab.isPassive ? '<span class="ability-tag">Efeito Direto</span>' : ''))) +
           (isDelayedHit ? '<span class="ability-tag tag-cond">Chega no Próx. Turno</span>' : '') +
-          (hab.formula && hab.specialMechanic !== 'lenhador_dobrar' ? '<span class="ability-tag ' + formulaTagClass + '">' + escapeHtml(formulaLabel) + '</span>' : '') +
-          (hab.condicaoAplicada ? '<span class="ability-tag tag-cond">Aplica: ' + escapeHtml(hab.condicaoAplicada) + '</span>' : '') +
+          (hab.formula && !isNarr ? '<span class="ability-tag ' + formulaTagClass + '">' + escapeHtml(formulaLabel) + '</span>' : '') +
+          (hab.condicaoAplicada ? '<span class="ability-tag tag-cond">' + (hab.applyConditionToSelf ? 'Em si: ' : 'Aplica: ') + escapeHtml(hab.condicaoAplicada) + (hab.duracaoTurnos ? (' (' + hab.duracaoTurnos + 't)') : '') + '</span>' : '') +
           specialPreviewHtml +
         '</div>' +
         zombarSwitchHtml +
@@ -1656,11 +2475,9 @@
           ? ('Consumir ' + targetMarks + ' Marca(s) — 1 Alma + ' + targetMarks + ' PE')
           : 'Zombar do Rei (Sem marcas no alvo)';
         btnVariant += (state.zombarReiMode === 'menos10' && targetMarks >= 3) ? ' is-utility' : ' btn-danger';
-      } else if (hab.specialMechanic === 'lenhador_dobrar') {
-        btnLabel = state.pendingDamage
-          ? ('Dobrar Dano em Objeto (' + (state.pendingDamage.total * 2) + ') — 2 PE')
-          : 'Golpe Lenhador em Objeto (2d10+10) — 2 PE';
-        btnVariant += ' btn-danger';
+      } else if (hab.specialMechanic === 'lenhador_dobrar' || hab.isNarrativeOnly) {
+        btnLabel = 'Usar Habilidade (Narrativo • ' + peCost + ' PE + Ação)';
+        btnVariant += ' is-utility';
       } else if (hab.requerAtaque) {
         btnLabel = isDelayedHit
           ? ('Preparar ' + hab.nome + ' (Próx. Turno)')
@@ -1682,12 +2499,17 @@
       els.btnExecuteSelectedAbility.className = btnVariant;
       els.btnExecuteSelectedAbility.textContent = btnLabel;
 
+      const isDead = isCharDead(char);
+      const waitingOn = getWaitingTurnBlocker();
       let blockReason = '';
-      if (hab.isPassive) blockReason = 'Esta passiva funciona automaticamente durante todo o combate.';
+      if (isDead) blockReason = char.nome + ' está derrotado (0 PV) e não pode agir.';
+      else if (waitingOn && !hab.isDefensiveReaction && hab.acao !== 'reacao') blockReason = 'Aguardando a sua vez (turno de ' + waitingOn.nome + ').';
+      else if (hab.isPassive) blockReason = 'Esta passiva funciona automaticamente durante todo o combate.';
       else if (blockedMundano) blockReason = 'Bloqueado: personagem Mundano não possui Arte Secreta.';
       else if (missingAlma) blockReason = 'Pontos de Alma insuficientes.';
       else if (missingPE) blockReason = 'Espírito (PE) insuficiente (' + peCost + ' PE necessário).';
       else if (missingManobras) blockReason = 'Sem Manobras de Combate restantes (5x por descanso curto).';
+      else if (missingAttackForManobra) blockReason = 'Manobras de combate só podem ser usadas logo após um ataque físico.';
       else if (missingAction) blockReason = 'Sem "' + actLabel + '" restante neste turno (ou desmarque Gastar ação).';
       else if (missingTarget) blockReason = 'Selecione ao menos um alvo acima ou clicando em Mirar.';
       else if (noZombarMarks) blockReason = 'Use Escarnecer primeiro para colocar Marca de Zombaria no alvo.';
@@ -1724,9 +2546,31 @@
       const a = state.lastAttack;
       els.attackResultBox.hidden = false;
       els.attackResultBox.className = 'result-banner ' + (a.isNat20 ? 'is-crit' : a.hit ? 'is-hit' : 'is-miss');
-      els.attackResultBox.innerHTML = a.summaryHtml || '';
+      const gmVerdictHtml = !isPlayerView()
+        ? (
+          '<div class="gm-verdict-row">' +
+            '<span class="subtle-hint">Decisão do Mestre:</span>' +
+            '<button type="button" class="btn-mini" data-gm-verdict="hit"' + (a.hit ? ' disabled' : '') + '>&#10004; Pegou no Alvo</button>' +
+            '<button type="button" class="btn-mini btn-ghost" data-gm-verdict="miss"' + (!a.hit ? ' disabled' : '') + '>&#10006; Errou o Alvo</button>' +
+          '</div>'
+        )
+        : '';
+      els.attackResultBox.innerHTML = (a.summaryHtml || '') + gmVerdictHtml;
     } else {
       els.attackResultBox.hidden = true;
+    }
+    syncGmFudgeUi();
+
+    let showingWaitBanner = false;
+    if (isPlayerView() && pendingIncomingAttack && Array.isArray(pendingIncomingAttack.targetIdsQueue) && pendingIncomingAttack.targetIdsQueue.length > 0) {
+      const waitDef = getChar(pendingIncomingAttack.targetIdsQueue[0]);
+      if (waitDef && (waitDef.tipo === 'enemy' || !isOwnedBySessionPlayer(waitDef))) {
+        showingWaitBanner = true;
+        els.reactionBanner.hidden = false;
+        els.reactionBanner.innerHTML = waitDef.tipo === 'enemy'
+          ? ('<span><strong>Aguardando Mestre:</strong> Somente o Mestre pode escolher a reação de <strong>' + escapeHtml(waitDef.nome) + '</strong>...</span>')
+          : ('<span><strong>Aguardando reação:</strong> ' + escapeHtml(waitDef.nome) + ' está escolhendo a defesa...</span>');
+      }
     }
 
     if (state.pendingDamage) {
@@ -1739,23 +2583,24 @@
       els.btnApplyHeal.disabled = false;
 
       const reactTarget = getChar(d.targetId);
+      const canControlTargetReaction = !isPlayerView() || (reactTarget && reactTarget.tipo !== 'enemy' && isOwnedBySessionPlayer(reactTarget));
       const defReaction = reactTarget && (reactTarget.habilidades || []).find(function (h) {
         return h.isDefensiveReaction && h.formula;
       });
-      if (reactTarget && defReaction && !pendingReactionReduced && reactTarget.acoes.reacao > 0 && reactTarget.espirito >= (defReaction.custoPE || 0)) {
+      if (!showingWaitBanner && reactTarget && canControlTargetReaction && defReaction && !pendingReactionReduced && reactTarget.acoes.reacao > 0 && reactTarget.espirito >= (defReaction.custoPE || 0)) {
         els.reactionBanner.hidden = false;
         els.reactionBanner.innerHTML =
           '<span><strong>Reação (' + escapeHtml(reactTarget.nome) + '):</strong> ' + escapeHtml(defReaction.nome) + ' (-' + escapeHtml(defReaction.formula) + ')</span>' +
           '<button id="btnTriggerTargetReaction" type="button" class="btn-primary btn-sm">Usar Reação</button>';
         const reactBtn = document.getElementById('btnTriggerTargetReaction');
         if (reactBtn) reactBtn.addEventListener('click', function () { triggerTargetReaction(reactTarget, defReaction); });
-      } else {
+      } else if (!showingWaitBanner) {
         els.reactionBanner.hidden = true;
       }
     } else {
       els.damageResultBox.hidden = true;
       els.pendingDamageActions.hidden = true;
-      els.reactionBanner.hidden = true;
+      if (!showingWaitBanner) els.reactionBanner.hidden = true;
       els.btnApplyDamage.disabled = true;
       els.btnApplyHeal.disabled = true;
     }
@@ -1821,9 +2666,7 @@
     els.hudVidaText.textContent = char.vida + '/' + char.vidaMax + ' PV';
     els.hudEspiritoText.textContent = char.espirito + '/' + char.espiritoMax + ' PE';
 
-    els.hudConditionsStrip.innerHTML = (char.condicoes || []).slice(0, 6).map(function (cond) {
-      return '<span class="status-dot" style="background:' + escapeHtml(cond.cor || '#64748b') + '" title="' + escapeHtml(cond.nome) + '">' + escapeHtml(cond.nome.slice(0, 1).toUpperCase()) + '</span>';
-    }).join('');
+    els.hudConditionsStrip.innerHTML = renderMiniConditionPills(char.condicoes, 5, '');
 
     const groups = [
       { key: 'principal', label: 'Ação', css: 'pip-principal' },
@@ -1857,12 +2700,23 @@
     renderHudSlots(char);
 
     const remainingCount = state.characters.filter(function (c) { return !c.jaAgiu && c.vida > 0; }).length;
-    els.hudTurnHint.textContent = remainingCount <= 1 ? 'Fim da Rodada' : 'Passar Turno';
+    const waitingOn = getWaitingTurnBlocker();
+    els.btnPassTurn.disabled = Boolean(waitingOn);
+    els.btnPassTurn.classList.toggle('is-waiting-turn', Boolean(waitingOn));
+    els.btnPassTurn.title = waitingOn
+      ? ('Aguardando a sua vez — turno de ' + waitingOn.nome)
+      : 'Passar turno (Iniciativa Pipoca)';
+    els.hudTurnHint.classList.toggle('is-waiting-turn', Boolean(waitingOn));
+    els.hudTurnHint.textContent = waitingOn
+      ? 'Aguardando a sua vez'
+      : (remainingCount <= 1 ? 'Fim da Rodada' : 'Passar Turno');
+    els.hudTurnHint.title = waitingOn ? ('Turno atual: ' + waitingOn.nome) : '';
   }
 
   function renderHudSlots(char) {
     const activeHab = getSelectedAbility(char);
     const activeHabId = activeHab ? activeHab.id : null;
+    const lockedTurn = Boolean(getWaitingTurnBlocker()) || isCharDead(char);
     let slots = [];
     if (state.hudTab === 'combate' || state.hudTab === 'habilidades') {
       const list = (char.habilidades || []).slice();
@@ -1875,15 +2729,18 @@
       }
       slots = list.map(function (hab) {
         const blocked = isMundano(char) && hab.categoria === 'Arte Secreta';
+        const isManobra = isManeuverAbility(hab);
+        const manobraCls = isManobra ? (char.manobraWindowOpen ? ' is-manobra-ready' : ' is-manobra-locked') : '';
         const costText = hab.custoAlma > 0 ? (hab.custoAlma + ' Alma') : ((hab.custoPE || 0) + ' PE');
         return {
           action: 'select-ability',
           compactAbility: true,
+          extraClass: manobraCls,
           selected: hab.id === activeHabId,
           abilityId: hab.id,
           icone: hab.icone || 'sparkle',
           title: hab.nome,
-          tooltip: hab.nome + ' • ' + costText + (hab.formula ? ' • ' + hab.formula : ''),
+          tooltip: hab.nome + ' • ' + costText + (hab.formula ? ' • ' + hab.formula : '') + (isManobra && !char.manobraWindowOpen ? ' (Requer ataque físico prévio)' : ''),
           disabled: blocked
         };
       });
@@ -1896,7 +2753,8 @@
             icone: it.icone || 'potion',
             title: it.nome + (it.quantidade > 1 ? ' ×' + it.quantidade : ''),
             sub: it.formula ? ('Usar (' + it.formula + ')') : (it.desc || 'Consumível'),
-            cost: 'Usar'
+            cost: 'Usar',
+            disabled: lockedTurn
           };
         }
         if (it.equipado && it.tipo === 'arma' && it.formula) {
@@ -1917,7 +2775,8 @@
             icone: it.icone || 'armor',
             title: it.nome,
             sub: formatItemBonuses(it).join(' • ') || (it.equipado ? 'Equipado' : 'Na mochila'),
-            cost: it.equipado ? 'Equip.' : 'Equipar'
+            cost: it.equipado ? 'Equip.' : 'Equipar',
+            disabled: lockedTurn
           };
         }
         return {
@@ -1926,7 +2785,8 @@
           icone: it.icone || 'bag',
           title: it.nome + (it.quantidade > 1 ? ' ×' + it.quantidade : ''),
           sub: it.desc || 'Item de mochila',
-          cost: 'Item'
+          cost: 'Item',
+          disabled: lockedTurn
         };
       });
     } else if (state.hudTab === 'alma') {
@@ -1940,12 +2800,12 @@
           sub: blocked ? 'Mundano bloqueado' : uso.desc,
           cost: '1 Alma',
           costAlma: true,
-          disabled: char.alma < 1 || blocked
+          disabled: lockedTurn || char.alma < 1 || blocked
         };
       });
     } else if (state.hudTab === 'pericias') {
       const pickedAttr = state.selectedRollAttr || 'intelecto';
-      const mod = getEffectiveAttr(char, pickedAttr) + (Number(state.skillBonus) || 0);
+      const mod = getEffectiveAttr(char, pickedAttr) + getEffectiveSkillBonus(char);
       slots = (char.pericias || []).map(function (sk) {
         return {
           action: 'roll-skill',
@@ -1953,7 +2813,8 @@
           icone: 'eye',
           title: sk,
           sub: '1d20 ' + formatSigned(mod) + ' (' + pickedAttr.slice(0, 3).toUpperCase() + ')',
-          cost: pickedAttr.slice(0, 3).toUpperCase()
+          cost: pickedAttr.slice(0, 3).toUpperCase(),
+          disabled: lockedTurn
         };
       });
     }
@@ -1962,7 +2823,7 @@
       ? slots.map(function (s) {
           if (s.compactAbility) {
             return (
-              '<button type="button" class="hud-slot is-compact-ability' + (s.selected ? ' is-selected' : '') + '"' +
+              '<button type="button" class="hud-slot is-compact-ability' + (s.extraClass || '') + (s.selected ? ' is-selected' : '') + '"' +
                 ' data-slot-action="select-ability"' +
                 ' data-ability-id="' + escapeHtml(s.abilityId) + '"' +
                 ' title="' + escapeHtml(s.tooltip || s.title) + '"' +
@@ -2044,19 +2905,130 @@
   }
 
   // ---------- GAMEPLAY ACTIONS ----------
+  function useSoulPointAction(actionKey) {
+    const char = getSelectedChar();
+    if (!char) return;
+    if (isPlayerView() && (char.tipo === 'enemy' || !isOwnedBySessionPlayer(char))) {
+      showToast('Você só pode usar Pontos de Alma da sua própria ficha.', true);
+      return;
+    }
+    if (isCharDead(char)) {
+      showToast(char.nome + ' está derrotado (0 PV) e não pode agir.', true);
+      return;
+    }
+    if (blockIfWaitingTurn()) return;
+
+    if (actionKey === 'd4_test') {
+      if (!state.useSoulD4 && (Number(char.alma) || 0) <= 0) {
+        showToast('Sem Pontos de Alma disponíveis.', true);
+        return;
+      }
+      state.useSoulD4 = !state.useSoulD4;
+      showToast(state.useSoulD4 ? '+1d4 por Alma armado para o próximo teste.' : '+1d4 por Alma desmarcado.');
+      saveState();
+      renderAll();
+      return;
+    }
+
+    if ((Number(char.alma) || 0) <= 0) {
+      showToast('Sem Pontos de Alma disponíveis.', true);
+      return;
+    }
+
+    if (actionKey === 'heal_pv') {
+      if (char.vida >= char.vidaMax) {
+        showToast('Vitalidade já está cheia.');
+        return;
+      }
+      char.alma -= 1;
+      const r = DICE.rollFormula('1d8');
+      const before = char.vida;
+      char.vida = Math.min(char.vidaMax, char.vida + r.total);
+      const gained = char.vida - before;
+      queueFloatingNumber(char.id, '+' + gained + ' PV', 'heal');
+      playDiceAnimation('Alma: +1d8 PV', r.total, 8, r.breakdown, {});
+      playEffect3D('heal', gained || r.total, char.nome);
+      addLog('<strong>' + escapeHtml(char.nome) + '</strong> gastou <strong>1 Alma</strong> e recuperou <strong>+' + gained + ' PV</strong> (' + escapeHtml(r.breakdown) + ').', 'heal');
+      showToast(char.nome + ' gastou 1 Alma: +' + gained + ' PV!');
+      saveState();
+      renderAll();
+      if (gained > 0) pulseResourceUi('vida', gained);
+      return;
+    }
+
+    if (actionKey === 'heal_pe') {
+      if (isMundano(char)) {
+        showToast('Mundano não pode recuperar Espírito por Ponto de Alma.', true);
+        return;
+      }
+      if (char.espirito >= char.espiritoMax) {
+        showToast('Espírito já está cheio.');
+        return;
+      }
+      char.alma -= 1;
+      const r = DICE.rollFormula('1d8');
+      const before = char.espirito;
+      char.espirito = Math.min(char.espiritoMax, char.espirito + r.total);
+      const gained = char.espirito - before;
+      queueFloatingNumber(char.id, '+' + gained + ' PE', 'pe');
+      playDiceAnimation('Alma: +1d8 PE', r.total, 8, r.breakdown, {});
+      addLog('<strong>' + escapeHtml(char.nome) + '</strong> gastou <strong>1 Alma</strong> e recuperou <strong>+' + gained + ' PE</strong> (' + escapeHtml(r.breakdown) + ').', 'turn');
+      showToast(char.nome + ' gastou 1 Alma: +' + gained + ' PE!');
+      saveState();
+      renderAll();
+      if (gained > 0) pulseResourceUi('espirito', gained);
+      return;
+    }
+
+    if (actionKey === 'clear_cond') {
+      const idx = (char.condicoes || []).findIndex(function (c) { return c.tipo !== 'positiva'; });
+      if (idx < 0) {
+        showToast('Nenhuma condição negativa ativa.');
+        return;
+      }
+      char.alma -= 1;
+      const removed = char.condicoes.splice(idx, 1)[0];
+      queueFloatingNumber(char.id, '- ' + removed.nome, 'cond');
+      playAbilityAnimation('cura', 'Alma: ' + removed.nome);
+      addLog('<strong>' + escapeHtml(char.nome) + '</strong> gastou <strong>1 Alma</strong> para interromper <strong>' + escapeHtml(removed.nome) + '</strong>.', 'heal');
+      showToast('1 Alma gasta: condição "' + removed.nome + '" interrompida!');
+      saveState();
+      renderAll();
+      pulseConditionsUi();
+      return;
+    }
+
+    if (actionKey === 'impossible') {
+      char.alma -= 1;
+      const r = DICE.rollD20(0, {});
+      playDiceAnimation('Alma: Ato Impossível', r.total, 20, r.breakdown, { isNat20: r.isNat20, isNat1: r.isNat1 });
+      playAbilityAnimation('arcano', 'Atitude Impossível!');
+      addLog('<strong>' + escapeHtml(char.nome) + '</strong> gastou <strong>1 Alma</strong> em uma <strong>Atitude Impossível</strong>: rolou <strong>' + r.total + '</strong> (' + escapeHtml(r.breakdown) + ').', r.isNat20 ? 'crit' : 'turn');
+      showToast('Atitude Impossível: rolou ' + r.total + '!');
+      saveState();
+      renderAll();
+    }
+  }
+
   function rollAttributeTest(attrKey) {
     const char = getSelectedChar();
     const attr = DATA.ATRIBUTOS.find(function (a) { return a.key === attrKey; });
     if (!char || !attr) return;
+    if (isPlayerView() && (char.tipo === 'enemy' || !isOwnedBySessionPlayer(char))) return;
+    if (isCharDead(char)) { showToast(char.nome + ' está derrotado (0 PV) e não pode agir.', true); return; }
+    if (blockIfWaitingTurn()) return;
     performD20Roll(char, attr.label, getEffectiveAttr(char, attrKey));
   }
 
   function rollSkillTest(skillName) {
     const char = getSelectedChar();
     if (!char) return;
+    if (isPlayerView() && (char.tipo === 'enemy' || !isOwnedBySessionPlayer(char))) return;
+    if (isCharDead(char)) { showToast(char.nome + ' está derrotado (0 PV) e não pode agir.', true); return; }
+    if (blockIfWaitingTurn()) return;
     const attrKey = state.selectedRollAttr || getSkillAttributeKey(skillName);
     const attrMeta = DATA.ATRIBUTOS.find(function (a) { return a.key === attrKey; }) || DATA.ATRIBUTOS[2];
-    const bonus = Number(state.skillBonus) || 0;
+    const bonus = getEffectiveSkillBonus(char);
     const mod = getEffectiveAttr(char, attrKey) + bonus;
     performD20Roll(char, skillName + ' (' + attrMeta.abbr + (bonus ? ' +' + bonus : '') + ')', mod);
   }
@@ -2098,11 +3070,16 @@
     const diff = next - Number(char[resKey] || 0);
     char[resKey] = next;
     if (diff !== 0 && resKey === 'vida') {
-      queueFloatingNumber(char.id, (diff > 0 ? '+' : '') + diff, diff > 0 ? 'heal' : 'dmg');
+      queueFloatingNumber(char.id, (diff > 0 ? '+' : '') + diff + ' PV', diff > 0 ? 'heal' : 'dmg');
       playEffect3D(diff > 0 ? 'heal' : 'fire', Math.abs(diff), char.nome);
+    } else if (diff !== 0 && resKey === 'espirito') {
+      queueFloatingNumber(char.id, (diff > 0 ? '+' : '') + diff + ' PE', 'pe');
     }
     saveState();
     renderAll();
+    if (diff !== 0 && char.id === state.selectedId && (resKey === 'vida' || resKey === 'espirito')) {
+      pulseResourceUi(resKey, diff);
+    }
   }
 
   function spendActionCost(char, actionType) {
@@ -2181,6 +3158,8 @@
       duracaoTurnos: Number(ctx.duracaoTurnos) || 2,
       animacao: ctx.animacao || 'corte',
       targetIdsQueue: ctx.targets.map(function (t) { return t.id; }),
+      allTargetIds: ctx.targets.map(function (t) { return t.id; }),
+      appliedEffects: [],
       summaries: [],
       anyHit: false,
       anyCrit: false,
@@ -2219,13 +3198,25 @@
       openNextReactionPopup();
       return;
     }
-    if (defender.id === attacker.id) {
+    if (defender.id === attacker.id || isCharDead(defender)) {
       resolveDefenseReaction('skip', true);
       openNextReactionPopup();
       return;
     }
-    if (isPlayerView() && !isOwnedBySessionPlayer(defender)) {
+    if (isPlayerView() && (defender.tipo === 'enemy' || !isOwnedBySessionPlayer(defender))) {
       if (els.modalDefenseReaction) els.modalDefenseReaction.hidden = true;
+      if (SYNC && SYNC.isConnectedClient()) {
+        showToast(
+          defender.tipo === 'enemy'
+            ? ('Aguardando o Mestre escolher a reação de ' + defender.nome + '...')
+            : ('Aguardando ' + defender.nome + ' escolher reação...'),
+          false
+        );
+        renderAll();
+      } else {
+        resolveDefenseReaction('skip', true);
+        openNextReactionPopup();
+      }
       return;
     }
 
@@ -2244,10 +3235,10 @@
     els.reactionModalTitle.textContent = 'Ataque contra ' + defender.nome + '!';
     els.reactionPipsBadge.textContent = 'Reações: ' + curReact + '/' + maxReact;
 
-    const hideAttackerStats = isPlayerView() && attacker.tipo === 'enemy';
+    const hideAttackerStats = shouldHideCharStats(attacker);
     const atkFormulaBadge = pendingIncomingAttack.formula ? (' • Dano: ' + escapeHtml(pendingIncomingAttack.formula)) : '';
     const atkModBadge = hideAttackerStats ? '' : ('1d20 ' + formatSigned(pendingIncomingAttack.baseMod));
-    const defBadge = (isPlayerView() && defender.tipo === 'enemy') ? 'DEF ?' : ('DEF ' + defEffective + ' • ' + defender.vida + '/' + defender.vidaMax + ' PV');
+    const defBadge = shouldHideCharStats(defender) ? 'DEF ?' : ('DEF ' + defEffective + ' • ' + defender.vida + '/' + defender.vidaMax + ' PV');
 
     els.reactionMatchupBox.innerHTML =
       '<div class="reaction-side">' +
@@ -2293,16 +3284,189 @@
       els.reactionNoPipHint.textContent = defender.nome + ' não possui Reações restantes neste turno.';
     }
 
+    syncGmFudgeUi();
     els.modalDefenseReaction.hidden = false;
+  }
+
+  let gmDiceFudgeMode = 'normal'; // 'normal' | 'hit' | 'miss' | 'crit'
+
+  function syncGmFudgeUi() {
+    if (isPlayerView()) return;
+    [els.gmDiceFudgeBar, els.gmReactFudgeBar].forEach(function (bar) {
+      if (!bar) return;
+      bar.classList.toggle('is-armed', gmDiceFudgeMode !== 'normal');
+      bar.querySelectorAll('[data-gm-fudge]').forEach(function (btn) {
+        btn.classList.toggle('is-active', btn.dataset.gmFudge === gmDiceFudgeMode);
+      });
+    });
+  }
+
+  function setGmFudgeMode(mode) {
+    if (isPlayerView()) return;
+    const valid = ['normal', 'hit', 'miss', 'crit'];
+    gmDiceFudgeMode = valid.includes(mode) ? mode : 'normal';
+    syncGmFudgeUi();
+  }
+
+  function computeForcedD20(mode, netMod, targetDef, soulRoll) {
+    if (mode === 'crit') return 20;
+    const needed = (Number(targetDef) || 10) - (Number(netMod) || 0) - (Number(soulRoll) || 0);
+    if (mode === 'hit') {
+      if (needed >= 20) return 20;
+      const lo = Math.max(2, needed);
+      const hi = Math.min(19, lo + 4);
+      return lo + Math.floor(Math.random() * Math.max(1, hi - lo + 1));
+    }
+    if (mode === 'miss') {
+      if (needed <= 2) return 1;
+      const hi = Math.min(19, needed - 1);
+      const lo = Math.max(2, hi - 4);
+      return lo + Math.floor(Math.random() * Math.max(1, hi - lo + 1));
+    }
+    return null;
+  }
+
+  function rollAttackD20(netMod, rollOpts, targetDef) {
+    if (!isPlayerView() && gmDiceFudgeMode !== 'normal') {
+      const soulRoll = (rollOpts && rollOpts.soulD4) ? DICE.randInt(4) : 0;
+      const forcedD20 = computeForcedD20(gmDiceFudgeMode, netMod, targetDef, soulRoll);
+      const res = DICE.rollD20(netMod, Object.assign({}, rollOpts, {
+        forcedD20: forcedD20,
+        forcedSoulRoll: soulRoll
+      }));
+      if (!els.chkGmFudgeOnce || els.chkGmFudgeOnce.checked) {
+        gmDiceFudgeMode = 'normal';
+        syncGmFudgeUi();
+      }
+      return res;
+    }
+    return DICE.rollD20(netMod, rollOpts);
+  }
+
+  function overrideLastAttackVerdict(forceHit) {
+    if (isPlayerView() || !state.lastAttack) return;
+    const a = state.lastAttack;
+    if (Boolean(a.hit) === Boolean(forceHit)) return;
+
+    const attacker = getChar(a.attackerId);
+    const targetIds = (Array.isArray(a.targetIds) && a.targetIds.length)
+      ? a.targetIds
+      : (a.targetId ? [a.targetId] : []);
+    const targetList = targetIds.map(getChar).filter(Boolean);
+    const attackerName = (attacker && attacker.nome) || a.attackerName || 'Atacante';
+    const labelName = a.label || 'Ataque';
+
+    if (forceHit) {
+      a.hit = true;
+      a.appliedEffects = [];
+      const effectParts = [];
+
+      targetList.forEach(function (t) {
+        let condAdded = '';
+        if (a.condicaoAplicada) {
+          applyConditionPresetToTargets(a.condicaoAplicada, a.duracaoTurnos || 2, [t]);
+          condAdded = a.condicaoAplicada;
+          addLog('<strong>' + escapeHtml(a.condicaoAplicada) + '</strong> aplicada em ' + escapeHtml(t.nome) + '.', 'info');
+        }
+        if (a.formula) {
+          try {
+            const dmgRoll = DICE.rollFormula(a.formula);
+            const isHeal = a.tipoEfeito === 'cura';
+            if (state.autoApplyDamage) {
+              const before = t.vida;
+              if (isHeal) {
+                t.vida = Math.min(t.vidaMax, t.vida + dmgRoll.total);
+                const gained = t.vida - before;
+                queueFloatingNumber(t.id, '+' + gained + ' PV', 'heal');
+                playEffect3D('heal', gained || dmgRoll.total, t.nome);
+                a.appliedEffects.push({ targetId: t.id, deltaVida: gained, condName: condAdded });
+                effectParts.push(escapeHtml(t.nome) + ': Cura <strong>+' + gained + '</strong>');
+              } else {
+                const redInfo = getTargetDamageReduction(t, a.damageType || 'fisico');
+                const finalDmg = Math.max(0, dmgRoll.total - redInfo.total);
+                t.vida = Math.max(0, t.vida - finalDmg);
+                const delta = t.vida - before;
+                queueFloatingNumber(t.id, '-' + finalDmg + ' PV', 'dmg');
+                playEffect3D('fire', finalDmg, t.nome);
+                a.appliedEffects.push({ targetId: t.id, deltaVida: delta, condName: condAdded });
+                addLog('<strong>' + escapeHtml(t.nome) + '</strong> sofreu <strong>-' + finalDmg + ' de dano</strong> (' + before + ' → ' + t.vida + ' PV).', 'damage');
+                effectParts.push(escapeHtml(t.nome) + ': <strong>-' + finalDmg + ' PV</strong>');
+              }
+            } else {
+              state.pendingDamage = {
+                attackerId: a.attackerId,
+                attackerName: attackerName,
+                targetId: t.id,
+                targetIds: targetList.map(function (x) { return x.id; }),
+                formula: a.formula,
+                damageType: a.damageType || 'fisico',
+                total: Math.max(0, dmgRoll.total),
+                breakdown: dmgRoll.breakdown
+              };
+              if (condAdded) a.appliedEffects.push({ targetId: t.id, deltaVida: 0, condName: condAdded });
+              effectParts.push(escapeHtml(t.nome) + ': <strong>ACERTO</strong>');
+            }
+          } catch (_err) {
+            if (condAdded) a.appliedEffects.push({ targetId: t.id, deltaVida: 0, condName: condAdded });
+            effectParts.push(escapeHtml(t.nome) + ': <strong>ACERTO</strong>');
+          }
+        } else {
+          if (condAdded) a.appliedEffects.push({ targetId: t.id, deltaVida: 0, condName: condAdded });
+          effectParts.push(escapeHtml(t.nome) + ': <strong>ACERTO</strong>');
+        }
+      });
+
+      const namesSummary = targetList.map(function (t) { return escapeHtml(t.nome); }).join(', ') || 'Alvo';
+      a.summaryHtml = '<strong>ACERTO!</strong> — ' + escapeHtml(attackerName) + ' (' + escapeHtml(labelName) + ': <strong>' + (a.total ?? '?') + '</strong>) → ' + (effectParts.join(' | ') || namesSummary);
+      addLog('<strong>' + escapeHtml(attackerName) + '</strong> acertou <strong>' + namesSummary + '</strong> (' + escapeHtml(labelName) + ').', 'info');
+      showToast('Decisão aplicada: golpe acertou!');
+    } else {
+      a.hit = false;
+      a.isNat20 = false;
+      if (state.pendingDamage && state.pendingDamage.attackerId === a.attackerId) {
+        state.pendingDamage = null;
+      }
+      if (Array.isArray(a.appliedEffects)) {
+        a.appliedEffects.forEach(function (eff) {
+          const t = getChar(eff.targetId);
+          if (!t) return;
+          if (eff.deltaVida) {
+            const reversed = Number(t.vida || 0) - Number(eff.deltaVida);
+            t.vida = Math.max(0, Math.min(t.vidaMax, reversed));
+            if (eff.deltaVida < 0) {
+              queueFloatingNumber(t.id, '+' + Math.abs(eff.deltaVida) + ' PV', 'heal');
+            }
+          }
+          if (eff.condName && Array.isArray(t.condicoes)) {
+            const idx = t.condicoes.map(function (c) { return c.nome; }).lastIndexOf(eff.condName);
+            if (idx >= 0) t.condicoes.splice(idx, 1);
+          }
+        });
+      }
+      a.appliedEffects = [];
+      const namesSummary = targetList.map(function (t) { return escapeHtml(t.nome); }).join(', ') || 'Alvo';
+      a.summaryHtml = '<strong>ERROU</strong> — ' + escapeHtml(attackerName) + ' (' + escapeHtml(labelName) + ': <strong>' + (a.total ?? '?') + '</strong>) → ' + namesSummary + ': Errou';
+      addLog('<strong>' + escapeHtml(attackerName) + '</strong> não acertou <strong>' + namesSummary + '</strong> (' + escapeHtml(labelName) + ').', 'info');
+      showToast('Decisão aplicada: golpe errou!');
+    }
+
+    saveState();
+    renderAll();
   }
 
   function resolveDefenseReaction(choice, silentAdvance, opts) {
     const ctx = pendingIncomingAttack;
     if (!ctx || ctx.targetIdsQueue.length === 0) return;
 
-    const targetId = ctx.targetIdsQueue.shift();
+    const targetId = ctx.targetIdsQueue[0];
     const attacker = getChar(ctx.attackerId);
     const defender = getChar(targetId);
+    if (!silentAdvance && isPlayerView() && defender && (defender.tipo === 'enemy' || !isOwnedBySessionPlayer(defender))) {
+      if (els.modalDefenseReaction) els.modalDefenseReaction.hidden = true;
+      showToast('Somente o Mestre pode escolher a reação dos monstros.', true);
+      return;
+    }
+    ctx.targetIdsQueue.shift();
     if (!attacker || !defender) {
       if (!silentAdvance) openNextReactionPopup();
       return;
@@ -2318,18 +3482,19 @@
 
     const atkMode = getEffectiveRollMode(attacker);
     const atkNetMod = ctx.baseMod - (atkMode.penalty || 0);
-    const atkRes = DICE.rollD20(atkNetMod, {
+    const defBase = getEffectiveDefense(defender);
+    const prof = getProficiencyBonus(defender);
+    const effectiveTargetDef = (picked === 'dodge') ? (defBase + prof) : defBase;
+    const atkRes = rollAttackD20(atkNetMod, {
       advantage: atkMode.advantage,
       disadvantage: atkMode.disadvantage,
       soulD4: ctx.usedSoulD4
-    });
+    }, effectiveTargetDef);
     const atkPenNote = atkMode.penalty > 0 ? (' [-' + atkMode.penalty + ']') : '';
     ctx.usedSoulD4 = false;
     consumeAfterRollConditions(attacker);
 
-    const defBase = getEffectiveDefense(defender);
-    const prof = getProficiencyBonus(defender);
-    const defShown = (isPlayerView() && defender.tipo === 'enemy') ? '?' : defBase;
+    const defShown = shouldHideCharStats(defender) ? '?' : defBase;
     let hit = false;
     let outcomeSummary = '';
     let diceDisplay = { label: ctx.label, total: atkRes.total, breakdown: atkRes.breakdown + atkPenNote, isNat20: atkRes.isNat20, isNat1: atkRes.isNat1 };
@@ -2339,7 +3504,7 @@
       defender.acoes.reacao -= 1;
       const dodgeDef = defBase + prof;
       hit = atkRes.isNat20 || (!atkRes.isNat1 && atkRes.total >= dodgeDef);
-      const dodgeDefShown = (isPlayerView() && defender.tipo === 'enemy') ? '?' : dodgeDef;
+      const dodgeDefShown = shouldHideCharStats(defender) ? '?' : dodgeDef;
 
       if (!hit) {
         playAbilityAnimation('inercia', defender.nome + ' Esquivou!');
@@ -2437,12 +3602,16 @@
 
     if (hit) {
       ctx.anyHit = true;
+      ctx.appliedEffects = ctx.appliedEffects || [];
+      let recordedDelta = 0;
+      let recordedCond = '';
       if (atkRes.isNat20) {
         ctx.anyCrit = true;
         ctx.critTargetId = defender.id;
       }
       if (ctx.condicaoAplicada) {
         applyConditionPresetToTargets(ctx.condicaoAplicada, ctx.duracaoTurnos || 2, [defender]);
+        recordedCond = ctx.condicaoAplicada;
         addLog('<strong>' + escapeHtml(ctx.condicaoAplicada) + '</strong> aplicada em ' + escapeHtml(defender.nome) + '.', 'info');
       }
       if (ctx.formula) {
@@ -2457,6 +3626,7 @@
               const before = defender.vida;
               defender.vida = Math.min(defender.vidaMax, defender.vida + dmgRoll.total);
               const gained = defender.vida - before;
+              recordedDelta = gained;
               queueFloatingNumber(defender.id, '+' + gained, 'heal');
               clearTimeout(fxDeferTimer);
               fxDeferTimer = setTimeout(function () { playEffect3D('heal', gained || dmgRoll.total, defender.nome); }, 950);
@@ -2466,6 +3636,7 @@
               const finalDmg = Math.max(0, netBeforeProt - redInfo.total);
               const before = defender.vida;
               defender.vida = Math.max(0, defender.vida - finalDmg);
+              recordedDelta = defender.vida - before;
               queueFloatingNumber(defender.id, '-' + finalDmg, 'dmg');
               clearTimeout(fxDeferTimer);
               fxDeferTimer = setTimeout(function () { playEffect3D('fire', finalDmg, defender.nome); }, 950);
@@ -2492,6 +3663,11 @@
           showToast(err.message, true);
         }
       }
+      ctx.appliedEffects.push({
+        targetId: defender.id,
+        deltaVida: recordedDelta,
+        condName: recordedCond
+      });
     }
 
     ctx.summaries.push(outcomeSummary);
@@ -2501,6 +3677,14 @@
       attackerId: attacker.id,
       attackerName: attacker.nome,
       targetId: defender.id,
+      targetIds: deepClone(ctx.allTargetIds || [defender.id]),
+      label: ctx.label || 'Ataque',
+      formula: ctx.formula || '',
+      tipoEfeito: ctx.tipoEfeito || 'dano',
+      damageType: ctx.damageType || 'fisico',
+      condicaoAplicada: ctx.condicaoAplicada || '',
+      duracaoTurnos: Number(ctx.duracaoTurnos) || 2,
+      appliedEffects: deepClone(ctx.appliedEffects || []),
       total: atkRes.total,
       breakdown: atkRes.breakdown,
       hit: ctx.anyHit,
@@ -2526,10 +3710,19 @@
     const options = opts || {};
     const attacker = getSelectedChar();
     const targets = getTargets();
+    if (isPlayerView() && (!attacker || attacker.tipo === 'enemy' || !isOwnedBySessionPlayer(attacker))) {
+      showToast('Somente o Mestre pode controlar os monstros.', true);
+      return null;
+    }
     if (!attacker || targets.length === 0) {
       showToast('Selecione ao menos um alvo primeiro.', true);
       return null;
     }
+    if (isCharDead(attacker)) {
+      showToast(attacker.nome + ' está derrotado (0 PV) e não pode agir.', true);
+      return null;
+    }
+    if (blockIfWaitingTurn()) return null;
 
     const actionType = els.combatActionType ? els.combatActionType.value : 'principal';
     if (!options.skipActionCheck && !customLabel && els.chkSpendAction.checked && !spendActionCost(attacker, actionType)) {
@@ -2555,6 +3748,9 @@
       }
     }
     const extraCustom = (els.attackCustomMod && !customLabel) ? (parseInt(els.attackCustomMod.value, 10) || 0) : 0;
+    if (attrKey === 'fisico' || attrKey === 'acuidade') {
+      attacker.manobraWindowOpen = true;
+    }
 
     if (!options.bypassReaction && state.reactionPopupEnabled) {
       const queued = queueAttackWithReactions({
@@ -2580,11 +3776,12 @@
 
     const effMode = getEffectiveRollMode(attacker);
     const totalMod = baseMod + extraCustom - (effMode.penalty || 0);
-    const res = DICE.rollD20(totalMod, {
+    const primaryTargetDef = targets[0] ? getEffectiveDefense(targets[0]) : 10;
+    const res = rollAttackD20(totalMod, {
       advantage: effMode.advantage,
       disadvantage: effMode.disadvantage,
       soulD4: usedSoul
-    });
+    }, primaryTargetDef);
     const penNote = effMode.penalty > 0 ? (' [-' + effMode.penalty + ']') : '';
     consumeAfterRollConditions(attacker);
 
@@ -2596,7 +3793,7 @@
     });
     const anyHit = outcomes.some(function (o) { return o.hit; });
     const summaryParts = outcomes.map(function (o) {
-      const defShown = (isPlayerView() && o.target.tipo === 'enemy') ? '?' : o.def;
+      const defShown = shouldHideCharStats(o.target) ? '?' : o.def;
       return escapeHtml(o.target.nome) + ' (DEF ' + defShown + '): ' + (o.hit ? '<strong>ACERTO</strong>' : 'Errou');
     });
 
@@ -2604,6 +3801,14 @@
       attackerId: attacker.id,
       attackerName: attacker.nome,
       targetId: targets[0].id,
+      targetIds: targets.map(function (t) { return t.id; }),
+      label: label,
+      formula: '',
+      tipoEfeito: 'dano',
+      damageType: 'fisico',
+      condicaoAplicada: '',
+      duracaoTurnos: 2,
+      appliedEffects: [],
       total: res.total,
       breakdown: res.breakdown,
       hit: anyHit,
@@ -2632,6 +3837,11 @@
     const attacker = getSelectedChar();
     const targets = getTargets();
     if (!attacker || targets.length === 0) return null;
+    if (isCharDead(attacker)) {
+      showToast(attacker.nome + ' está derrotado (0 PV) e não pode agir.', true);
+      return null;
+    }
+    if (blockIfWaitingTurn()) return null;
     const formula = (overrideFormula || (els.damageFormulaInput ? els.damageFormulaInput.value : '') || '').trim();
     try {
       const res = DICE.rollFormula(formula);
@@ -2673,6 +3883,14 @@
 
   function triggerTargetReaction(target, reactionAbility) {
     if (!state.pendingDamage || pendingReactionReduced) return;
+    if (isCharDead(target)) {
+      showToast((target ? target.nome : 'Alvo') + ' está derrotado (0 PV) e não pode reagir.', true);
+      return;
+    }
+    if (isPlayerView() && (!target || target.tipo === 'enemy' || !isOwnedBySessionPlayer(target))) {
+      showToast('Somente o Mestre pode escolher a reação dos monstros.', true);
+      return;
+    }
     const peCost = Number(reactionAbility.custoPE) || 0;
     if (target.acoes.reacao <= 0 || target.espirito < peCost) return;
     try {
@@ -2759,6 +3977,12 @@
           existing.turnos = Math.max(existing.turnos || 1, dur);
           return;
         }
+      } else if (preset.unique) {
+        const existingUnique = t.condicoes.find(function (c) { return c.nome === preset.nome; });
+        if (existingUnique) {
+          existingUnique.turnos = Math.max(existingUnique.turnos || 1, dur);
+          return;
+        }
       }
       t.condicoes.push({
         id: uid('cond'),
@@ -2807,6 +4031,10 @@
   }
 
   function triggerDelayedAttack(delayedId) {
+    if (isPlayerView()) {
+      showToast('Somente o Mestre pode controlar os monstros.', true);
+      return;
+    }
     if (!Array.isArray(state.delayedAttacks)) return;
     const idx = state.delayedAttacks.findIndex(function (d) { return d.id === delayedId; });
     if (idx < 0) return;
@@ -2830,6 +4058,14 @@
     const origTargets = (entry.targetIds || []).map(getChar).filter(Boolean);
     clearGolpeIminenteCondition(origTargets);
     state.delayedAttacks.splice(idx, 1);
+
+    if (attacker && isCharDead(attacker)) {
+      addLog('<strong>' + escapeHtml(attacker.nome) + '</strong> foi derrotado (0 PV) antes de descarregar <strong>' + escapeHtml(entry.label) + '</strong>.', 'info');
+      showToast(attacker.nome + ' foi derrotado (0 PV) e não pode concluir o golpe.', true);
+      saveState();
+      renderAll();
+      return;
+    }
 
     const remainingTargets = inRangeIds.map(getChar).filter(function (t) { return t && t.vida > 0; });
     if (!attacker || remainingTargets.length === 0) {
@@ -2860,6 +4096,10 @@
   }
 
   function cancelDelayedAttack(delayedId) {
+    if (isPlayerView()) {
+      showToast('Somente o Mestre pode controlar os monstros.', true);
+      return;
+    }
     if (!Array.isArray(state.delayedAttacks)) return;
     const idx = state.delayedAttacks.findIndex(function (d) { return d.id === delayedId; });
     if (idx < 0) return;
@@ -2877,8 +4117,17 @@
     const char = getSelectedChar();
     const targets = getTargets();
     if (!char) return;
+    if (isCharDead(char)) {
+      showToast(char.nome + ' está derrotado (0 PV) e não pode agir.', true);
+      return;
+    }
+    if (isPlayerView() && (char.tipo === 'enemy' || !isOwnedBySessionPlayer(char))) {
+      showToast('Somente o Mestre pode controlar os monstros.', true);
+      return;
+    }
     const hab = getSelectableAbilities(char).find(function (h) { return h.id === abilityId; });
     if (!hab) return;
+    if (!hab.isDefensiveReaction && hab.acao !== 'reacao' && blockIfWaitingTurn()) return;
 
     if (hab.isPassive) {
       showToast(hab.nome + ' é uma habilidade passiva ativa automaticamente.', false);
@@ -2890,7 +4139,9 @@
       return;
     }
 
-    const needsTarget = Boolean(hab.requerAtaque || hab.specialMechanic === 'escarnecer' || hab.specialMechanic === 'zombar_do_rei' || (hab.tipoEfeito !== 'reducao' && !hab.isExtendEffect && (hab.formula || hab.condicaoAplicada)));
+    const isNarr = Boolean(hab.isNarrativeOnly || hab.specialMechanic === 'lenhador_dobrar');
+    const condNeedsTarget = Boolean(hab.condicaoAplicada && !hab.applyConditionToSelf);
+    const needsTarget = !isNarr && Boolean(hab.requerAtaque || hab.specialMechanic === 'escarnecer' || hab.specialMechanic === 'zombar_do_rei' || (hab.tipoEfeito !== 'reducao' && !hab.isExtendEffect && (hab.formula || condNeedsTarget)));
     if (needsTarget && targets.length === 0) {
       showToast('Selecione ao menos um alvo antes de executar.', true);
       return;
@@ -2908,6 +4159,11 @@
       }
     }
 
+    if (isManeuverAbility(hab) && !char.manobraWindowOpen) {
+      showToast('Manobras de combate só podem ser usadas logo após um ataque físico.', true);
+      return;
+    }
+
     if (hab.grupoCarga === 'manobras' && typeof char.manobras === 'number' && char.manobras <= 0) {
       showToast('Sem Manobras de Combate restantes (5x por descanso curto).', true);
       return;
@@ -2922,10 +4178,26 @@
     if (hab.grupoCarga === 'manobras' && typeof char.manobras === 'number') {
       char.manobras = Math.max(0, char.manobras - 1);
     }
+    if (isPhysicalAttackAbility(hab)) {
+      char.manobraWindowOpen = true;
+      if (typeof char.manobrasMax === 'number' && char.manobras > 0) {
+        showToast('Manobra de Combate liberada (Ação Bônus)!');
+      }
+    } else {
+      char.manobraWindowOpen = false;
+    }
     if (!hab.isExtendEffect) {
       char.lastAbilityPeCost = peCost;
     }
     playAbilityAnimation(hab.animacao || 'arcano', hab.nome);
+
+    if (hab.applyConditionToSelf && hab.condicaoAplicada) {
+      const selfDur = Number(hab.duracaoTurnos) || 5;
+      applyConditionPresetToTargets(hab.condicaoAplicada, selfDur, [char]);
+      queueFloatingNumber(char.id, '+ ' + hab.condicaoAplicada, 'cond');
+      addLog('<strong>' + escapeHtml(char.nome) + '</strong> ativou <strong>' + escapeHtml(hab.condicaoAplicada) + '</strong> em si mesmo (' + selfDur + 't).', 'turn');
+      pulseConditionsUi();
+    }
 
     // Special Mechanic 1: Lilith - Escarnecer (Técnica Menor)
     if (hab.specialMechanic === 'escarnecer') {
@@ -2961,17 +4233,13 @@
       return;
     }
 
-    // Special Mechanic 3: Kalcharo - Lenhador (Dobrar Dano em Objeto)
-    if (hab.specialMechanic === 'lenhador_dobrar') {
-      if (state.pendingDamage) {
-        const prev = state.pendingDamage.total;
-        state.pendingDamage.total = prev * 2;
-        state.pendingDamage.breakdown += ' ×2 (Lenhador)';
-        addLog('<strong>' + escapeHtml(char.nome) + '</strong> usou <strong>Lenhador</strong>: dano em objeto dobrado (' + prev + ' → <strong>' + state.pendingDamage.total + '</strong>).', 'damage');
-        saveState();
-        renderAll();
-        return;
-      }
+    // Special Mechanic 3: Kalcharo - Lenhador (Narrativo: apenas gasta PE + Ação, sem ataque/dano no site)
+    if (hab.specialMechanic === 'lenhador_dobrar' || hab.isNarrativeOnly) {
+      addLog('<strong>' + escapeHtml(char.nome) + '</strong> usou <strong>' + escapeHtml(hab.nome) + '</strong> (' + peCost + ' PE + ação — efeito narrativo em objeto).', 'info');
+      showToast(hab.nome + ': ' + peCost + ' PE e ação gastos (uso narrativo).');
+      saveState();
+      renderAll();
+      return;
     }
 
     if (hab.requerAtaque) {
@@ -2990,7 +4258,7 @@
           formula: hab.formula || '',
           tipoEfeito: hab.tipoEfeito || 'dano',
           damageType: hab.damageType || 'fisico',
-          condicaoAplicada: hab.condicaoAplicada || '',
+          condicaoAplicada: hab.applyConditionToSelf ? '' : (hab.condicaoAplicada || ''),
           duracaoTurnos: hab.duracaoTurnos || 2,
           animacao: hab.animacao || 'corte',
           targetIds: targets.map(function (t) { return t.id; }),
@@ -3016,7 +4284,7 @@
         formula: hab.formula || '',
         tipoEfeito: hab.tipoEfeito || 'dano',
         damageType: hab.damageType || 'fisico',
-        condicaoAplicada: hab.condicaoAplicada || '',
+        condicaoAplicada: hab.applyConditionToSelf ? '' : (hab.condicaoAplicada || ''),
         duracaoTurnos: hab.duracaoTurnos || 2,
         animacao: hab.animacao || 'corte'
       });
@@ -3036,7 +4304,7 @@
       return;
     }
 
-    if (hab.condicaoAplicada && targets.length > 0) {
+    if (hab.condicaoAplicada && !hab.applyConditionToSelf && targets.length > 0) {
       applyConditionPresetToTargets(hab.condicaoAplicada, hab.duracaoTurnos || 2, targets);
       addLog('<strong>' + escapeHtml(hab.condicaoAplicada) + '</strong> aplicada em ' + targets.map(function (t) { return escapeHtml(t.nome); }).join(', ') + '.', 'info');
     }
@@ -3076,6 +4344,9 @@
   function useAlmaAction(usoId) {
     const char = getSelectedChar();
     if (!char) return;
+    if (isPlayerView() && (char.tipo === 'enemy' || !isOwnedBySessionPlayer(char))) return;
+    if (isCharDead(char)) { showToast(char.nome + ' está derrotado (0 PV) e não pode agir.', true); return; }
+    if (blockIfWaitingTurn()) return;
     const uso = DATA.ALMA_USOS.find(function (u) { return u.id === usoId; });
     if (!uso || char.alma < 1) return;
     if (uso.tipo === 'cura_espirito' && isMundano(char)) {
@@ -3119,6 +4390,12 @@
 
   function toggleEquipItem(char, itemId) {
     if (!char || !Array.isArray(char.inventario)) return;
+    if (isCharDead(char)) {
+      showToast(char.nome + ' está derrotado (0 PV) e não pode agir.', true);
+      return;
+    }
+    if (isPlayerView() && (char.tipo === 'enemy' || !isOwnedBySessionPlayer(char))) return;
+    if (blockIfWaitingTurn()) return;
     const item = char.inventario.find(function (it) { return it.id === itemId; });
     if (!item) return;
     const equipable = item.tipo === 'arma' || item.tipo === 'armadura' || item.tipo === 'escudo' || item.tipo === 'acessorio';
@@ -3145,6 +4422,12 @@
 
   function useInventoryItem(char, itemId) {
     if (!char || !Array.isArray(char.inventario)) return;
+    if (isCharDead(char)) {
+      showToast(char.nome + ' está derrotado (0 PV) e não pode agir.', true);
+      return;
+    }
+    if (isPlayerView() && (char.tipo === 'enemy' || !isOwnedBySessionPlayer(char))) return;
+    if (blockIfWaitingTurn()) return;
     const item = char.inventario.find(function (it) { return it.id === itemId; });
     if (!item) return;
 
@@ -3208,11 +4491,12 @@
     state.characters.forEach(function (c) {
       const mod = Math.max(getEffectiveAttr(c, 'acuidade'), getEffectiveAttr(c, 'impulso'));
       c.iniciativa = DICE.rollD20(mod, {}).total;
-      c.jaAgiu = false;
+      c.jaAgiu = isCharDead(c);
+      c.manobraWindowOpen = false;
       c.acoes.principal = c.acoes.principalMax;
       c.acoes.bonus = c.acoes.bonusMax;
       c.acoes.reacao = c.acoes.reacaoMax;
-      if (!best || c.iniciativa > best.iniciativa) best = c;
+      if (!isCharDead(c) && (!best || c.iniciativa > best.iniciativa)) best = c;
     });
 
     if (best) {
@@ -3231,6 +4515,7 @@
     let lastDotTarget = '';
     state.characters.forEach(function (c) {
       c.jaAgiu = false;
+      c.manobraWindowOpen = false;
       c.acoes.principal = c.acoes.principalMax;
       c.acoes.bonus = c.acoes.bonusMax;
       c.acoes.reacao = c.acoes.reacaoMax;
@@ -3251,6 +4536,9 @@
           .map(function (cond) { return Object.assign({}, cond, { turnos: cond.turnos - 1 }); })
           .filter(function (cond) { return cond.turnos > 0; });
       }
+      if (isCharDead(c)) {
+        c.jaAgiu = true;
+      }
     });
     if (totalDotDmg > 0) {
       playEffect3D('fire', totalDotDmg, lastDotTarget);
@@ -3262,18 +4550,36 @@
     const visible = getVisibleCharacters();
     if (visible.length === 0) return;
     const active = getChar(state.activeTurnId) || getSelectedChar();
-    if (active) active.jaAgiu = true;
+    if (isPlayerView() && active && !isOwnedBySessionPlayer(active)) {
+      showToast(
+        active.tipo === 'enemy'
+          ? ('Somente o Mestre pode concluir o turno de ' + active.nome + '.')
+          : ('Aguarde ' + active.nome + ' concluir o turno.'),
+        true
+      );
+      return;
+    }
+    if (active && isCharDead(active)) {
+      passTurnRandomlyFromDead(active);
+      saveState();
+      renderAll();
+      return;
+    }
+    if (active) {
+      active.jaAgiu = true;
+      active.manobraWindowOpen = false;
+    }
     const candidates = visible.filter(function (c) { return !c.jaAgiu && c.vida > 0; });
 
     if (candidates.length === 0) {
       startNextRound();
       const allAlive = visible.filter(function (c) { return c.vida > 0; });
-      els.pickerPromptText.textContent = 'Todos agiram! Rodada ' + state.round + ' iniciada. Escolha quem começa:';
+      els.pickerPromptText.textContent = 'Todos agiram! Rodada ' + state.round + ' iniciada. Escolha para qual jogador ou participante passar o turno:';
       els.btnForceNextRound.hidden = true;
       renderPickerList(allAlive);
     } else {
-      els.pickerPromptText.textContent = (active ? active.nome + ' concluiu o turno. ' : '') + 'Escolha o próximo na Iniciativa Pipoca:';
-      els.btnForceNextRound.hidden = false;
+      els.pickerPromptText.textContent = (active ? active.nome + ' concluiu o turno. ' : '') + 'Escolha para qual jogador ou participante passar o turno (Iniciativa Pipoca):';
+      els.btnForceNextRound.hidden = isPlayerView();
       renderPickerList(candidates);
     }
     els.modalInitiativePicker.hidden = false;
@@ -3282,13 +4588,20 @@
   }
 
   function renderPickerList(list) {
-    els.pickerChoicesList.innerHTML = list.map(function (c) {
+    const ordered = list.slice().sort(function (a, b) {
+      const aIsEnemy = a.tipo === 'enemy' ? 1 : 0;
+      const bIsEnemy = b.tipo === 'enemy' ? 1 : 0;
+      if (aIsEnemy !== bIsEnemy) return aIsEnemy - bIsEnemy;
+      return (b.iniciativa ?? -999) - (a.iniciativa ?? -999);
+    });
+    els.pickerChoicesList.innerHTML = ordered.map(function (c) {
       const initText = c.iniciativa !== null && c.iniciativa !== undefined ? 'Init ' + c.iniciativa : 'Sem init';
+      const roleTag = c.tipo === 'enemy' ? 'Inimigo' : (c.donoId || c.tipo === 'summon' ? 'Invocação' : 'Jogador');
       return (
         '<button type="button" class="picker-choice-btn" data-pick-next="' + escapeHtml(c.id) + '">' +
           '<div class="picker-choice-left">' +
             '<span class="init-chip-avatar">' + renderAvatarHtml(c) + '</span>' +
-            '<div><strong>' + escapeHtml(c.nome) + '</strong><div class="subtle-hint">' + escapeHtml(c.classe) + '</div></div>' +
+            '<div><strong>' + escapeHtml(c.nome) + '</strong><div class="subtle-hint">' + roleTag + ' • ' + escapeHtml(c.classe) + '</div></div>' +
           '</div>' +
           '<span class="init-score">' + escapeHtml(initText) + '</span>' +
         '</button>'
@@ -3432,23 +4745,25 @@
     const char = isNew ? null : getChar(editingCharId);
 
     els.modalCharTitle.textContent = isNew
-      ? (defaultTipo === 'enemy' ? 'Novo Inimigo' : 'Novo Jogador')
+      ? (defaultTipo === 'enemy' ? 'Novo Inimigo' : (defaultTipo === 'summon' ? 'Nova Invocação' : 'Novo Jogador'))
       : ('Editar: ' + char.nome);
 
-    const specKey = char ? char.classe : (defaultTipo === 'enemy' ? 'Combatente' : 'Suporte');
+    const specKey = char ? char.classe : ((defaultTipo === 'enemy' || defaultTipo === 'summon') ? 'Combatente' : 'Suporte');
     els.charNome.value = char ? char.nome : '';
     els.charTipo.value = char ? char.tipo : (defaultTipo || 'player');
     els.charClasse.value = DATA.ESPECIALIZACOES[specKey] ? specKey : 'Suporte';
 
     const playerChoices = state.characters.filter(function (c) {
-      return c.tipo !== 'enemy' && c.id !== editingCharId;
+      return c.tipo === 'player' && !c.donoId && c.id !== editingCharId;
     });
     els.charDonoSelect.innerHTML = '<option value="">Nenhum (independente)</option>' +
       playerChoices.map(function (p) {
         return '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.nome) + '</option>';
       }).join('');
-    els.charDonoSelect.value = char ? (char.donoId || '') : '';
+    els.charDonoSelect.value = char ? (char.donoId || '') : (defaultTipo === 'summon' && playerChoices[0] ? playerChoices[0].id : '');
     els.charVisivelCombate.checked = char ? (char.visivelEmCombate !== false) : true;
+    if (els.charPlayerEmail) els.charPlayerEmail.value = char ? (char.playerEmail || '') : '';
+    if (els.charPlayerPassword) els.charPlayerPassword.value = char ? (char.playerPassword || '') : '';
     els.charOrigem.value = char ? (char.origem || '') : '';
     els.charVidaMax.value = char ? char.vidaMax : 15;
     els.charEspiritoMax.value = char ? char.espiritoMax : 10;
@@ -3583,6 +4898,8 @@
       tipo: els.charTipo.value,
       donoId: els.charDonoSelect.value || '',
       visivelEmCombate: Boolean(els.charVisivelCombate.checked),
+      playerEmail: els.charPlayerEmail ? normalizeEmail(els.charPlayerEmail.value) : (existing ? (existing.playerEmail || '') : ''),
+      playerPassword: els.charPlayerPassword ? els.charPlayerPassword.value.trim() : (existing ? (existing.playerPassword || '') : ''),
       nivelAlma: nivelAlmaVal,
       bonusProficiencia: DATA.getProficiencyByLevel(nivelAlmaVal),
       resistenciaFisica: els.charResFisica ? Math.max(0, parseInt(els.charResFisica.value, 10) || 0) : (existing ? (Number(existing.resistenciaFisica) || 0) : 0),
@@ -3606,6 +4923,7 @@
       defesa: parseInt(els.charDefesa.value, 10) || 10,
       manobras: existing && typeof existing.manobrasMax === 'number' ? existing.manobras : undefined,
       manobrasMax: existing && typeof existing.manobrasMax === 'number' ? existing.manobrasMax : undefined,
+      manobraWindowOpen: existing ? Boolean(existing.manobraWindowOpen) : false,
       atributos: {
         fisico: parseInt(els.attrFisico.value, 10) || 0,
         presenca: parseInt(els.attrPresenca.value, 10) || 0,
@@ -3717,16 +5035,94 @@
       });
     }
 
+    function loginPlayerByEmail() {
+      const enteredEmail = normalizeEmail(els.loginPlayerEmail ? els.loginPlayerEmail.value : '');
+      const enteredPassword = (els.loginPlayerPassword ? els.loginPlayerPassword.value : '').trim();
+      if (!enteredEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(enteredEmail)) {
+        showToast('Digite um e-mail válido.', true);
+        return;
+      }
+      const match = state.characters.find(function (c) {
+        if (c.tipo === 'enemy') return false;
+        if (designatedCharId && c.id !== designatedCharId) return false;
+        return normalizeEmail(c.playerEmail) === enteredEmail;
+      });
+      if (!match) {
+        showToast('E-mail não vinculado a nenhuma ficha. Peça ao Mestre para cadastrar seu e-mail na sua ficha.', true);
+        return;
+      }
+      if (match.playerPassword && enteredPassword !== match.playerPassword) {
+        showToast('Senha incorreta para esta ficha.', true);
+        return;
+      }
+      try { localStorage.setItem(LAST_PLAYER_EMAIL_KEY, enteredEmail); } catch (_e) {}
+      if (els.loginPlayerPassword) els.loginPlayerPassword.value = '';
+      session = { loggedIn: true, role: 'player', playerCharId: match.id, playerEmail: enteredEmail };
+      saveSession();
+      if (SYNC && (!SYNC.isConnectedClient() || SYNC.getStatus().roomCode !== activeRoomCode)) {
+        connectAsPlayer((els.loginPlayerRoomCode && els.loginPlayerRoomCode.value) || activeRoomCode);
+      }
+      showToast('Bem-vindo, ' + match.nome + '!');
+      renderAll();
+    }
+
+    if (els.btnLoginPlayerEmail) {
+      els.btnLoginPlayerEmail.addEventListener('click', loginPlayerByEmail);
+    }
+    if (els.loginPlayerEmail) {
+      els.loginPlayerEmail.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          loginPlayerByEmail();
+        }
+      });
+    }
+    if (els.loginPlayerPassword) {
+      els.loginPlayerPassword.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          loginPlayerByEmail();
+        }
+      });
+    }
+
     els.loginPlayerList.addEventListener('click', function (e) {
       const card = e.target.closest('[data-login-player]');
       if (!card) return;
-      session = { loggedIn: true, role: 'player', playerCharId: card.dataset.loginPlayer };
+      const chosenId = card.dataset.loginPlayer;
+      const targetChar = getChar(chosenId);
+      if (targetChar && normalizeEmail(targetChar.playerEmail)) {
+        showToast('Esta ficha exige login por e-mail.', true);
+        return;
+      }
+      if (designatedCharId && chosenId !== designatedCharId) {
+        showToast('Você só pode entrar com a sua ficha designada.', true);
+        return;
+      }
+      session = { loggedIn: true, role: 'player', playerCharId: chosenId, playerEmail: '' };
       saveSession();
       if (SYNC && (!SYNC.isConnectedClient() || SYNC.getStatus().roomCode !== activeRoomCode)) {
         connectAsPlayer((els.loginPlayerRoomCode && els.loginPlayerRoomCode.value) || activeRoomCode);
       }
       renderAll();
     });
+
+    function copyInviteUrl(charId, charName) {
+      if (!SYNC) return;
+      const inviteUrl = SYNC.buildInviteUrl(activeRoomCode, charId || '');
+      const okMsg = charName
+        ? ('Link exclusivo de ' + charName + ' (sala ' + activeRoomCode + ') copiado!')
+        : ('Link da sala ' + activeRoomCode + ' copiado! Envie aos jogadores.');
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(inviteUrl).then(function () {
+          showToast(okMsg);
+        }).catch(function () {
+          prompt('Copie o link da sala ' + activeRoomCode + ':', inviteUrl);
+        });
+      } else {
+        prompt('Copie o link da sala ' + activeRoomCode + ':', inviteUrl);
+      }
+    }
 
     els.btnLogout.addEventListener('click', function () {
       session = { loggedIn: false, role: null, playerCharId: null };
@@ -3745,17 +5141,16 @@
 
     if (els.btnCopyInviteLink) {
       els.btnCopyInviteLink.addEventListener('click', function () {
-        if (!SYNC) return;
-        const inviteUrl = SYNC.buildInviteUrl(activeRoomCode);
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          navigator.clipboard.writeText(inviteUrl).then(function () {
-            showToast('Link da sala ' + activeRoomCode + ' copiado! Envie aos jogadores.');
-          }).catch(function () {
-            prompt('Copie o link da sala ' + activeRoomCode + ':', inviteUrl);
-          });
-        } else {
-          prompt('Copie o link da sala ' + activeRoomCode + ':', inviteUrl);
-        }
+        copyInviteUrl('', '');
+      });
+    }
+
+    if (els.btnCopyPlayerLink) {
+      els.btnCopyPlayerLink.addEventListener('click', function () {
+        if (isPlayerView()) return;
+        const ch = getSelectedChar();
+        if (!ch || ch.tipo === 'enemy') return;
+        copyInviteUrl(ch.id, ch.nome);
       });
     }
 
@@ -3776,6 +5171,102 @@
       saveState();
       renderAll();
     });
+    if (els.btnOpenSheetBank) {
+      els.btnOpenSheetBank.addEventListener('click', function () {
+        if (isPlayerView()) return;
+        renderSheetBank();
+        els.modalSheetBank.hidden = false;
+      });
+    }
+    if (els.btnSaveSheetToBank) {
+      els.btnSaveSheetToBank.addEventListener('click', function () {
+        saveCharToBank(getSelectedChar());
+      });
+    }
+    if (els.btnBankSaveCurrent) {
+      els.btnBankSaveCurrent.addEventListener('click', function () {
+        saveCharToBank(getSelectedChar());
+      });
+    }
+    if (els.bankSearchInput) {
+      els.bankSearchInput.addEventListener('input', function () {
+        bankSearch = els.bankSearchInput.value || '';
+        renderSheetBank();
+      });
+    }
+    if (els.bankFilterTabs) {
+      els.bankFilterTabs.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-bank-filter]');
+        if (!btn) return;
+        bankFilter = btn.dataset.bankFilter || 'all';
+        renderSheetBank();
+      });
+    }
+    if (els.sheetBankGrid) {
+      els.sheetBankGrid.addEventListener('click', function (e) {
+        if (isPlayerView()) return;
+        const spawnBtn = e.target.closest('[data-bank-spawn]');
+        if (spawnBtn) {
+          spawnFromBank(spawnBtn.dataset.bankSpawn, '');
+          return;
+        }
+        const sumBtn = e.target.closest('[data-bank-spawn-summon]');
+        if (sumBtn) {
+          const ownerId = els.bankAssignPlayerSelect ? els.bankAssignPlayerSelect.value : '';
+          if (!ownerId) {
+            showToast('Adicione um jogador em cena antes de invocar para ele.', true);
+            return;
+          }
+          spawnFromBank(sumBtn.dataset.bankSpawnSummon, ownerId);
+          return;
+        }
+        const delBtn = e.target.closest('[data-bank-delete]');
+        if (delBtn) {
+          deleteFromBank(delBtn.dataset.bankDelete);
+        }
+      });
+    }
+    if (els.btnExportBankJson) {
+      els.btnExportBankJson.addEventListener('click', function () {
+        const blob = new Blob([JSON.stringify(sheetBank, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'banco-fichas-rpg.json';
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Banco de fichas exportado!');
+      });
+    }
+    if (els.btnImportBankJson && els.importBankFileInput) {
+      els.btnImportBankJson.addEventListener('click', function () { els.importBankFileInput.click(); });
+      els.importBankFileInput.addEventListener('change', function (e) {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function () {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.characters) ? parsed.characters : null);
+            if (!arr) throw new Error('JSON de banco inválido.');
+            let count = 0;
+            arr.forEach(function (tpl) {
+              if (tpl && tpl.nome) {
+                sheetBank.unshift(Object.assign(deepClone(tpl), { bankId: tpl.bankId || uid('bank') }));
+                count += 1;
+              }
+            });
+            saveSheetBank();
+            renderSheetBank();
+            showToast(count + ' ficha(s) importada(s) para o Banco!');
+          } catch (err) {
+            showToast('Erro: ' + err.message, true);
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+    }
     els.btnOpenMasterConfig.addEventListener('click', function () {
       syncThemeInputs();
       renderIconsGallery();
@@ -3800,7 +5291,51 @@
         return;
       }
       const editBtn = e.target.closest('[data-gm-edit]');
-      if (editBtn) openCharacterModal(editBtn.dataset.gmEdit, 'player');
+      if (editBtn) { openCharacterModal(editBtn.dataset.gmEdit, 'player'); return; }
+      const linkBtn = e.target.closest('[data-gm-copy-link]');
+      if (linkBtn) {
+        const targetChar = getChar(linkBtn.dataset.gmCopyLink);
+        if (targetChar) copyInviteUrl(targetChar.id, targetChar.nome);
+        return;
+      }
+      const bankBtn = e.target.closest('[data-gm-save-bank]');
+      if (bankBtn) {
+        saveCharToBank(getChar(bankBtn.dataset.gmSaveBank));
+        return;
+      }
+      const gmRemCondBtn = e.target.closest('[data-gm-remove-cond]');
+      if (gmRemCondBtn) {
+        if (isPlayerView()) return;
+        const parts = gmRemCondBtn.dataset.gmRemoveCond.split(':');
+        const targetChar = getChar(parts[0]);
+        if (!targetChar) return;
+        targetChar.condicoes = (targetChar.condicoes || []).filter(function (c) { return c.id !== parts[1]; });
+        saveState();
+        renderAll();
+        pulseConditionsUi();
+      }
+    });
+
+    els.gmOverviewGrid.addEventListener('change', function (e) {
+      if (isPlayerView()) return;
+      const assignSel = e.target.closest('[data-gm-assign]');
+      if (!assignSel) return;
+      const targetChar = getChar(assignSel.dataset.gmAssign);
+      if (!targetChar) return;
+      const newOwnerId = assignSel.value || '';
+      targetChar.donoId = newOwnerId;
+      if (newOwnerId && targetChar.tipo === 'enemy') {
+        targetChar.tipo = 'summon';
+      }
+      const owner = newOwnerId ? getChar(newOwnerId) : null;
+      addLog(
+        '<strong>' + escapeHtml(targetChar.nome) + '</strong> ' +
+        (owner ? ('foi designada ao jogador <strong>' + escapeHtml(owner.nome) + '</strong>.') : 'voltou para controle exclusivo do Mestre.'),
+        'turn'
+      );
+      showToast(owner ? (targetChar.nome + ' designada para ' + owner.nome + '!') : (targetChar.nome + ' sem jogador designado.'));
+      saveState();
+      renderAll();
     });
 
     // Empty state actions
@@ -3952,7 +5487,7 @@
         return;
       }
       state.selectedId = cid;
-      if (!state.activeTurnId) state.activeTurnId = state.selectedId;
+      if (!state.activeTurnId && ch && !isCharDead(ch)) state.activeTurnId = state.selectedId;
       saveState();
       renderAll();
     });
@@ -3995,6 +5530,9 @@
       e.target.value = '';
     });
 
+    if (els.btnAddSummon) {
+      els.btnAddSummon.addEventListener('click', function () { openCharacterModal(null, 'summon'); });
+    }
     els.btnAddPlayer.addEventListener('click', function () { openCharacterModal(null, 'player'); });
     els.btnAddEnemy.addEventListener('click', function () { openCharacterModal(null, 'enemy'); });
     els.btnEditChar.addEventListener('click', function () {
@@ -4057,12 +5595,16 @@
     });
 
     els.toggleSoulD4.addEventListener('click', function () {
-      const char = getSelectedChar();
-      if (!state.useSoulD4 && (!char || char.alma < 1)) { showToast('Sem Pontos de Alma.', true); return; }
-      state.useSoulD4 = !state.useSoulD4;
-      saveState();
-      renderAll();
+      useSoulPointAction('d4_test');
     });
+
+    if (els.soulActionsBar) {
+      els.soulActionsBar.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-soul-use]');
+        if (!btn || btn.disabled) return;
+        useSoulPointAction(btn.dataset.soulUse);
+      });
+    }
 
     els.attributesGrid.addEventListener('click', function (e) {
       const btn = e.target.closest('[data-pick-attr]');
@@ -4074,8 +5616,9 @@
     });
 
     els.skillBonusSelect.addEventListener('change', function () {
-      state.skillBonus = parseInt(els.skillBonusSelect.value, 10) || 0;
-      saveState();
+      if (isPlayerView()) return;
+      state.skillBonus = els.skillBonusSelect.value === 'auto' ? 'auto' : (parseInt(els.skillBonusSelect.value, 10) || 0);
+      saveState({ localOnly: true });
       const ch = getSelectedChar();
       if (ch) { renderCharacterSheet(ch); renderBottomHud(ch); }
     });
@@ -4115,15 +5658,18 @@
     });
 
     els.btnAddCondition.addEventListener('click', function () {
+      if (isPlayerView()) return;
       const char = getSelectedChar();
       if (!char) return;
       const preset = DATA.CONDICOES_PRESETS.find(function (p) { return p.id === els.conditionPresetSelect.value; });
       if (!preset) return;
       const turns = Math.max(1, parseInt(els.conditionTurnsInput.value, 10) || preset.turnosPadrao || 2);
       applyConditionPresetToTargets(preset.nome, turns, [char]);
+      queueFloatingNumber(char.id, '+ ' + preset.nome, 'cond');
       addLog('<strong>' + escapeHtml(char.nome) + '</strong> recebeu ' + escapeHtml(preset.nome) + ' (' + turns + 't).', 'info');
       saveState();
       renderAll();
+      pulseConditionsUi();
     });
 
     els.conditionsList.addEventListener('click', function (e) {
@@ -4133,7 +5679,12 @@
       const extBtn = e.target.closest('[data-extend-cond]');
       if (extBtn) {
         const cond = char.condicoes.find(function (c) { return c.id === extBtn.dataset.extendCond; });
-        if (cond) { cond.turnos += 1; saveState(); renderAll(); }
+        if (cond) {
+          cond.turnos += 1;
+          saveState();
+          renderAll();
+          pulseConditionsUi();
+        }
         return;
       }
       const remBtn = e.target.closest('[data-remove-cond]');
@@ -4141,6 +5692,7 @@
         char.condicoes = char.condicoes.filter(function (c) { return c.id !== remBtn.dataset.removeCond; });
         saveState();
         renderAll();
+        pulseConditionsUi();
       }
     });
 
@@ -4158,25 +5710,46 @@
     });
 
     els.chkSpendAction.addEventListener('change', function () {
+      if (isPlayerView()) {
+        els.chkSpendAction.checked = true;
+        return;
+      }
       const ch = getSelectedChar();
       if (ch) renderCombatPanel(ch);
     });
-    els.chkAutoApplyDamage.addEventListener('change', function () { state.autoApplyDamage = els.chkAutoApplyDamage.checked; saveState(); });
-    els.chkEnableAnims.addEventListener('change', function () { state.animationsEnabled = els.chkEnableAnims.checked; saveState(); });
+    els.chkAutoApplyDamage.addEventListener('change', function () {
+      if (isPlayerView()) return;
+      state.autoApplyDamage = els.chkAutoApplyDamage.checked;
+      saveState();
+    });
+    els.chkEnableAnims.addEventListener('change', function () { state.animationsEnabled = els.chkEnableAnims.checked; saveState({ localOnly: true }); });
     if (els.chkReactionPopup) {
-      els.chkReactionPopup.addEventListener('change', function () { state.reactionPopupEnabled = els.chkReactionPopup.checked; saveState(); });
-    }
+      els.chkReactionPopup.addEventListener('change', function () {
+        if (isPlayerView()) return;
+        state.reactionPopupEnabled = els.chkReactionPopup.checked;
+        saveState();
+      });
+    } 
 
     function handleDefenseReactionClick(choice) {
-      if (isPlayerView() && SYNC && SYNC.isConnectedClient() && pendingIncomingAttack && pendingIncomingAttack.targetIdsQueue.length > 0) {
-        SYNC.sendReactionChoice({
-          choice: choice,
-          useSpecialBlock: Boolean(els.chkUseSpecialBlock && els.chkUseSpecialBlock.checked),
-          defenderId: pendingIncomingAttack.targetIdsQueue[0]
-        });
-        if (els.modalDefenseReaction) els.modalDefenseReaction.hidden = true;
-        showToast('Reação enviada ao Mestre!');
-        return;
+      if (isPlayerView() && pendingIncomingAttack && pendingIncomingAttack.targetIdsQueue.length > 0) {
+        const def = getChar(pendingIncomingAttack.targetIdsQueue[0]);
+        if (!def || def.tipo === 'enemy' || !isOwnedBySessionPlayer(def)) {
+          if (els.modalDefenseReaction) els.modalDefenseReaction.hidden = true;
+          showToast('Somente o Mestre pode escolher a reação dos monstros.', true);
+          return;
+        }
+        if (SYNC && SYNC.isConnectedClient()) {
+          SYNC.sendReactionChoice({
+            choice: choice,
+            useSpecialBlock: Boolean(els.chkUseSpecialBlock && els.chkUseSpecialBlock.checked),
+            defenderId: pendingIncomingAttack.targetIdsQueue[0],
+            senderCharId: session.playerCharId
+          });
+          if (els.modalDefenseReaction) els.modalDefenseReaction.hidden = true;
+          showToast('Reação enviada ao Mestre!');
+          return;
+        }
       }
       resolveDefenseReaction(choice);
     }
@@ -4280,11 +5853,17 @@
       }
     });
 
-    els.btnClearLog.addEventListener('click', function () { state.logs = []; saveState(); renderCombatLog(); });
+    els.btnClearLog.addEventListener('click', function () {
+      if (isPlayerView()) return;
+      state.logs = [];
+      saveState();
+      renderCombatLog();
+    });
 
     els.actionPipsBar.addEventListener('click', function (e) {
       const char = getSelectedChar();
       if (!char) return;
+      if (isPlayerView() && !isOwnedBySessionPlayer(char)) return;
       const pip = e.target.closest('[data-toggle-pip]');
       if (pip) {
         const k = pip.dataset.togglePip;
@@ -4304,6 +5883,7 @@
     });
 
     els.btnRestoreActions.addEventListener('click', function () {
+      if (isPlayerView()) return;
       const char = getSelectedChar();
       if (!char) return;
       char.acoes.principal = char.acoes.principalMax;
@@ -4312,6 +5892,7 @@
       if (typeof char.manobrasMax === 'number') {
         char.manobras = char.manobrasMax;
       }
+      char.manobraWindowOpen = false;
       saveState();
       renderAll();
     });
@@ -4550,7 +6131,8 @@
       const btn = e.target.closest('[data-pick-next]');
       if (!btn) return;
       const nextChar = getChar(btn.dataset.pickNext);
-      if (!nextChar) return;
+      if (!nextChar || isCharDead(nextChar)) return;
+      nextChar.manobraWindowOpen = false;
       state.activeTurnId = nextChar.id;
       if (!isPlayerView()) state.selectedId = nextChar.id;
       addLog('<strong>Turno de ' + escapeHtml(nextChar.nome) + '</strong> (Iniciativa Pipoca — Rodada ' + state.round + ').', 'turn');
@@ -4564,6 +6146,7 @@
     });
 
     els.btnForceNextRound.addEventListener('click', function () {
+      if (isPlayerView()) return;
       startNextRound();
       els.modalInitiativePicker.hidden = true;
       saveState();
@@ -4603,6 +6186,54 @@
     els.btnCritExtraDie.addEventListener('click', handleCritExtraDie);
     els.btnCritApplyLesion.addEventListener('click', handleCritApplyLesion);
     els.btnCritAdjacent.addEventListener('click', handleCritAdjacent);
+
+    [els.gmDiceFudgeBar, els.gmReactFudgeBar].forEach(function (bar) {
+      if (!bar) return;
+      bar.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-gm-fudge]');
+        if (!btn) return;
+        setGmFudgeMode(btn.dataset.gmFudge);
+      });
+    });
+
+    if (els.attackResultBox) {
+      els.attackResultBox.addEventListener('click', function (e) {
+        const verdictBtn = e.target.closest('[data-gm-verdict]');
+        if (!verdictBtn) return;
+        overrideLastAttackVerdict(verdictBtn.dataset.gmVerdict === 'hit');
+      });
+    }
+
+    if (els.syncStatusPill) {
+      els.syncStatusPill.addEventListener('click', function () {
+        if (!SYNC || !session.loggedIn) return;
+        SYNC.requestSync();
+        showToast(isPlayerView() ? 'Sincronizando ficha com o Mestre...' : 'Sincronização enviada aos jogadores.');
+      });
+    }
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && SYNC && session.loggedIn) {
+        SYNC.requestSync();
+      }
+    });
+
+    window.addEventListener('online', function () {
+      if (SYNC && session.loggedIn) {
+        SYNC.requestSync();
+      }
+    });
+
+    window.addEventListener('storage', function (e) {
+      if (!e || e.key !== STORAGE_KEY || !e.newValue) return;
+      if ((!isPlayerView() && session.loggedIn) || isApplyingRemoteSync) return;
+      try {
+        const parsed = JSON.parse(e.newValue);
+        if (!parsed || !Array.isArray(parsed.characters)) return;
+        if (Number(parsed.syncRev || 0) <= Number(state.syncRev || 0)) return;
+        applySharedState(parsed, pendingIncomingAttack, { skipStorageWrite: true });
+      } catch (_err) {}
+    });
   }
 
   function init() {
@@ -4611,12 +6242,19 @@
     bindEvents();
     if (SYNC) {
       const urlCode = SYNC.getUrlRoomCode();
+      designatedCharId = SYNC.getUrlDesignatedCharId();
+      if (designatedCharId && session.loggedIn && session.role === 'player' && session.playerCharId !== designatedCharId) {
+        session = { loggedIn: false, role: null, playerCharId: null };
+        saveSession();
+      }
       if (urlCode) {
         activeRoomCode = SYNC.setRoomCode(urlCode);
         if (!session.loggedIn) {
           loginTab = 'player';
           connectAsPlayer(activeRoomCode);
         }
+      } else if (designatedCharId && !session.loggedIn) {
+        loginTab = 'player';
       }
       if (session.loggedIn) {
         startSyncForSession();

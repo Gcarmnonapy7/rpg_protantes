@@ -335,7 +335,7 @@
     { id: 'protegido', nome: 'Protegido', tipo: 'positiva', cor: '#4ca66b', turnosPadrao: 1, icone: 'shield', damageReduction: 2, desc: 'Reduz automaticamente em 2 qualquer dano recebido.' },
     { id: 'marca_zombaria', nome: 'Marca de Zombaria', tipo: 'negativa', cor: '#9333ea', turnosPadrao: 5, icone: 'crown', stackable: true, maxStacks: 3, desc: '1 marca: -1 em testes | 2 marcas: -2 em testes | 3 marcas: -1 dado (Desvantagem).' },
     { id: 'caos_menos10', nome: 'Caos (-10 na Ação)', tipo: 'negativa', cor: '#be123c', turnosPadrao: 1, icone: 'skull', rollPenalty: 10, consumeOnRoll: true, desc: 'Impõe -10 automático na próxima ação/teste do alvo.' },
-    { id: 'juramento_escarlate', nome: 'Juramento Escarlate', tipo: 'negativa', cor: '#b91c1c', turnosPadrao: 2, icone: 'flame', desc: 'Alvo selado pelo Juramento Escarlate de Dux de Lancea.' },
+    { id: 'juramento_escarlate', nome: 'Juramento Escarlate', tipo: 'positiva', cor: '#b91c1c', turnosPadrao: 5, unique: true, icone: 'flame', desc: 'Juramento Escarlate ativo no usuário (Dux) por 5 turnos.' },
     { id: 'agarrado', nome: 'Agarrado', tipo: 'negativa', cor: '#b45309', turnosPadrao: 1, icone: 'fist', desc: 'Imobilizado pela manobra Agarrar.' },
     { id: 'empurrado', nome: 'Empurrado', tipo: 'negativa', cor: '#0369a1', turnosPadrao: 1, icone: 'bolt', desc: 'Reposicionado à força pela manobra Empurrar.' },
     { id: 'caido', nome: 'Caído', tipo: 'negativa', cor: '#7c2d12', turnosPadrao: 1, icone: 'skull', rollEffect: 'desvantagem', desc: 'Derrubado ao chão (aplica Desvantagem automática em testes).' },
@@ -810,13 +810,14 @@
         {
           id: 'hab-kalcharo-lenhador',
           nome: 'Lenhador: Dobrar Dano (Objeto)',
-          categoria: 'Origem / Reação',
-          acao: 'livre',
+          categoria: 'Origem / Narrativo',
+          acao: 'principal',
           custoPE: 2,
           custoAlma: 0,
           duracaoTurnos: 0,
           specialMechanic: 'lenhador_dobrar',
-          formula: '2d10+10',
+          isNarrativeOnly: true,
+          formula: '',
           tipoEfeito: 'dano',
           icone: 'flame',
           animacao: 'fogo',
@@ -825,7 +826,7 @@
           isDefensiveReaction: false,
           isExtendEffect: false,
           condicaoAplicada: '',
-          desc: 'Origem Lenhador: pode gastar 2 PE ao acertar um golpe em um objeto ou construção para dobrar o dano causado.'
+          desc: 'Origem Lenhador (uso narrativo): gasta 2 PE e 1 Ação ao acertar um golpe em um objeto ou construção para dobrar o dano narrativamente (não aplica dano em combate no app).'
         }
       ],
       condicoes: [],
@@ -911,7 +912,7 @@
           acao: 'principal',
           custoPE: 2,
           custoAlma: 0,
-          duracaoTurnos: 2,
+          duracaoTurnos: 5,
           formula: '1d10+5',
           tipoEfeito: 'dano',
           icone: 'flame',
@@ -920,8 +921,9 @@
           atributoAtaque: 'presenca',
           isDefensiveReaction: false,
           isExtendEffect: false,
+          applyConditionToSelf: true,
           condicaoAplicada: 'Juramento Escarlate',
-          desc: 'Arte Secreta de Dux de Lancea: invoca o Juramento Escarlate contra o alvo.'
+          desc: 'Arte Secreta de Dux de Lancea: ativa Juramento Escarlate no usuário por 5 turnos e desfere o golpe escarlate.'
         },
         {
           id: 'hab-dux-protecao',

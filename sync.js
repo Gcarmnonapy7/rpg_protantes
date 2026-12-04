@@ -12,6 +12,9 @@
   const clientConns = new Map();
   let bc = null;
   let reconnectTimer = null;
+  let heartbeatTimer = null;
+  let lastPongAt = 0;
+  const HEARTBEAT_INTERVAL_MS = 12000;
   let activeHandlers = {};
   let currentStatus = 'offline'; // 'offline' | 'connecting' | 'online' | 'error'
 
@@ -62,15 +65,29 @@
     }
   }
 
-  function buildInviteUrl(code) {
+  function getUrlDesignatedCharId() {
+    try {
+      if (!global.location || !global.location.search) return '';
+      const params = new URLSearchParams(global.location.search);
+      return String(params.get('ficha') || '').trim();
+    } catch (_err) {
+      return '';
+    }
+  }
+
+  function buildInviteUrl(code, charId) {
     const clean = sanitizeRoomCode(code) || getOrCreateRoomCode();
     try {
-      if (!global.location) return '?sala=' + encodeURIComponent(clean);
+      if (!global.location) {
+        return '?sala=' + encodeURIComponent(clean) + (charId ? ('&ficha=' + encodeURIComponent(charId)) : '');
+      }
       const url = new URL(global.location.href);
       url.searchParams.set('sala', clean);
+      if (charId) url.searchParams.set('ficha', charId);
+      else url.searchParams.delete('ficha');
       return url.toString();
     } catch (_err) {
-      return '?sala=' + encodeURIComponent(clean);
+      return '?sala=' + encodeURIComponent(clean) + (charId ? ('&ficha=' + encodeURIComponent(charId)) : '');
     }
   }
 
@@ -121,6 +138,12 @@
 
   function handleIncomingMessage(msg, sourceConn) {
     if (mode === 'host') {
+      if (msg.type === 'PING') {
+        const pong = { type: 'PONG', ts: msg.ts || Date.now() };
+        if (sourceConn) sendToConn(sourceConn, pong);
+        else postBc(pong);
+        return;
+      }
       if (msg.type === 'REQUEST_SYNC') {
         if (typeof activeHandlers.getPayload === 'function') {
           const payload = activeHandlers.getPayload();
@@ -155,6 +178,16 @@
     }
 
     if (mode === 'client') {
+      if (msg.type === 'PONG') {
+        lastPongAt = Date.now();
+        return;
+      }
+      if (msg.type === 'RESOURCE_PATCH' && msg.payload) {
+        if (typeof activeHandlers.onResourcePatch === 'function') {
+          activeHandlers.onResourcePatch(msg.payload);
+        }
+        return;
+      }
       if (msg.type === 'STATE_SYNC' && msg.payload) {
         if (typeof activeHandlers.onStateSync === 'function') {
           activeHandlers.onStateSync(msg.payload);
@@ -169,7 +202,34 @@
     }
   }
 
+  function stopClientHeartbeat() {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  }
+
+  function startClientHeartbeat(targetPeerId) {
+    stopClientHeartbeat();
+    lastPongAt = Date.now();
+    heartbeatTimer = setInterval(function () {
+      if (mode !== 'client') {
+        stopClientHeartbeat();
+        return;
+      }
+      if (hostConn && hostConn.open) {
+        if (lastPongAt && (Date.now() - lastPongAt > 30000)) {
+          try { hostConn.close(); } catch (_err) {}
+          scheduleClientReconnect(targetPeerId);
+          return;
+        }
+        sendToConn(hostConn, { type: 'PING', ts: Date.now() });
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
   function disconnect() {
+    stopClientHeartbeat();
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
     mode = 'idle';
@@ -250,6 +310,11 @@
       });
     });
 
+    peer.on('disconnected', function () {
+      if (mode !== 'host' || !peer || peer.destroyed) return;
+      try { peer.reconnect(); } catch (_err) {}
+    });
+
     peer.on('error', function (err) {
       if (mode !== 'host') return;
       const errType = err && err.type ? String(err.type) : '';
@@ -283,8 +348,10 @@
       hostConn = conn;
       conn.on('open', function () {
         if (mode !== 'client') return;
+        lastPongAt = Date.now();
         currentStatus = 'online';
         emitStatus('Conectado à sala ' + roomCode, 'online');
+        startClientHeartbeat(targetPeerId);
         sendToConn(conn, { type: 'REQUEST_SYNC' });
       });
       conn.on('data', function (msg) {
@@ -293,6 +360,7 @@
         }
       });
       conn.on('close', function () {
+        stopClientHeartbeat();
         if (mode !== 'client') return;
         currentStatus = 'connecting';
         emitStatus('Reconectando à sala ' + roomCode + '...', 'connecting');
@@ -340,6 +408,11 @@
       openConnToHost(targetPeerId);
     });
 
+    peer.on('disconnected', function () {
+      if (mode !== 'client' || !peer || peer.destroyed) return;
+      try { peer.reconnect(); } catch (_err) {}
+    });
+
     peer.on('error', function (err) {
       if (mode !== 'client') return;
       const errType = err && err.type ? String(err.type) : '';
@@ -362,6 +435,34 @@
       sendToConn(conn, msg);
     });
     postBc(msg);
+  }
+
+  function broadcastResourcePatch(payload) {
+    if (mode !== 'host') return;
+    const msg = { type: 'RESOURCE_PATCH', payload: payload };
+    clientConns.forEach(function (conn) {
+      sendToConn(conn, msg);
+    });
+    postBc(msg);
+  }
+
+  function requestSync() {
+    if (mode === 'client') {
+      if (hostConn && hostConn.open) {
+        sendToConn(hostConn, { type: 'REQUEST_SYNC' });
+      }
+      postBc({ type: 'REQUEST_SYNC' });
+      if (peer && peer.disconnected && !peer.destroyed) {
+        try { peer.reconnect(); } catch (_err) {}
+      }
+      if ((!hostConn || !hostConn.open) && roomCode && peer && !peer.destroyed) {
+        openConnToHost(PEER_PREFIX + roomCode.toLowerCase());
+      }
+      return;
+    }
+    if (mode === 'host' && typeof activeHandlers.getPayload === 'function') {
+      broadcastState(activeHandlers.getPayload());
+    }
   }
 
   function broadcastFxEvent(fxPayload) {
@@ -412,11 +513,14 @@
     getOrCreateRoomCode: getOrCreateRoomCode,
     setRoomCode: setRoomCode,
     getUrlRoomCode: getUrlRoomCode,
+    getUrlDesignatedCharId: getUrlDesignatedCharId,
     buildInviteUrl: buildInviteUrl,
     startHost: startHost,
     connectClient: connectClient,
     disconnect: disconnect,
     broadcastState: broadcastState,
+    broadcastResourcePatch: broadcastResourcePatch,
+    requestSync: requestSync,
     broadcastFxEvent: broadcastFxEvent,
     sendPlayerSync: sendPlayerSync,
     sendReactionChoice: sendReactionChoice,
