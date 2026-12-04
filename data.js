@@ -324,7 +324,7 @@
   ];
 
   const CONDICOES_PRESETS = [
-    { id: 'sangramento', nome: 'Sangramento', tipo: 'negativa', cor: '#c93838', turnosPadrao: 2, icone: 'drop', dotFormula: '1d4', desc: 'Perda automática de 1d4 PV ao início de cada rodada.' },
+    { id: 'sangramento', nome: 'Sangrando', tipo: 'negativa', cor: '#c93838', turnosPadrao: 2, icone: 'drop', dotFormula: '1d4', dotPerTurn: true, desc: 'Recebe 1d4 pontos de dano de sangramento por turno.' },
     { id: 'lesao', nome: 'Lesão', tipo: 'negativa', cor: '#a84432', turnosPadrao: 3, icone: 'slash', desc: 'Trauma localizado no membro atingido.' },
     { id: 'atordoado', nome: 'Atordoado', tipo: 'negativa', cor: '#d19a34', turnosPadrao: 1, icone: 'bolt', blocksActions: true, desc: 'Impedido de agir normalmente (alerta automático ao gastar ação).' },
     { id: 'queimando', nome: 'Queimando', tipo: 'negativa', cor: '#df6628', turnosPadrao: 2, icone: 'flame', dotFormula: '1d6', desc: 'Sofre 1d6 de dano ígneo automático a cada rodada.' },
@@ -336,9 +336,9 @@
     { id: 'marca_zombaria', nome: 'Marca de Zombaria', tipo: 'negativa', cor: '#9333ea', turnosPadrao: 5, icone: 'crown', stackable: true, maxStacks: 3, desc: '1 marca: -1 em testes | 2 marcas: -2 em testes | 3 marcas: -1 dado (Desvantagem).' },
     { id: 'caos_menos10', nome: 'Caos (-10 na Ação)', tipo: 'negativa', cor: '#be123c', turnosPadrao: 1, icone: 'skull', rollPenalty: 10, consumeOnRoll: true, desc: 'Impõe -10 automático na próxima ação/teste do alvo.' },
     { id: 'juramento_escarlate', nome: 'Juramento Escarlate', tipo: 'positiva', cor: '#b91c1c', turnosPadrao: 5, unique: true, icone: 'flame', desc: 'Juramento Escarlate ativo no usuário (Dux) por 5 turnos.' },
-    { id: 'agarrado', nome: 'Agarrado', tipo: 'negativa', cor: '#b45309', turnosPadrao: 1, icone: 'fist', desc: 'Imobilizado pela manobra Agarrar.' },
+    { id: 'agarrado', nome: 'Agarrado', tipo: 'negativa', cor: '#b45309', turnosPadrao: 1, icone: 'fist', halfMovement: true, desc: 'Deslocamento reduzido pela metade. Quem agarrou tem Vantagem em ataques contra o alvo; ataques de longa distância/disparo têm Desvantagem.' },
     { id: 'empurrado', nome: 'Empurrado', tipo: 'negativa', cor: '#0369a1', turnosPadrao: 1, icone: 'bolt', desc: 'Reposicionado à força pela manobra Empurrar.' },
-    { id: 'caido', nome: 'Caído', tipo: 'negativa', cor: '#7c2d12', turnosPadrao: 1, icone: 'skull', rollEffect: 'desvantagem', desc: 'Derrubado ao chão (aplica Desvantagem automática em testes).' },
+    { id: 'caido', nome: 'No chão (Derrubado)', tipo: 'negativa', cor: '#7c2d12', turnosPadrao: 1, icone: 'skull', halfMovement: true, isProne: true, desc: 'Deslocamento reduzido pela metade. Atacantes que não estejam derrubados têm Vantagem contra o alvo; ataques de longa distância/disparo têm Desvantagem.' },
     { id: 'golpe_iminente', nome: 'Golpe Iminente (Próx. Turno)', tipo: 'negativa', cor: '#d97706', turnosPadrao: 1, icone: 'hourglass', desc: 'Na área de um ataque lento (ex.: Glong). Saia do alcance antes do próximo turno!' }
   ];
 
@@ -346,7 +346,7 @@
     { id: 'preset-espada-longa', nome: 'Espada Longa', tipo: 'arma', icone: 'sword', quantidade: 1, equipado: false, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '1d8+3', tipoEfeito: 'dano', atributoAtaque: 'fisico', desc: 'Lâmina medieval versátil de aço temperado.' },
     { id: 'preset-machado-lenhador', nome: 'Machado de Lenhador', tipo: 'arma', icone: 'slash', quantidade: 1, equipado: false, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '1d10+5', tipoEfeito: 'dano', atributoAtaque: 'fisico', desc: 'Machado pesado de gume largo ideal para golpes brutais.' },
     { id: 'preset-lanca-guarda', nome: 'Lança de Guarda', tipo: 'arma', icone: 'sword', quantidade: 1, equipado: false, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '1d8+2', tipoEfeito: 'dano', atributoAtaque: 'fisico', desc: 'Haste longa de patrulha com bom alcance tático.' },
-    { id: 'preset-besta-compacta', nome: 'Besta Compacta', tipo: 'arma', icone: 'bow', quantidade: 1, equipado: false, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '1d8+3', tipoEfeito: 'dano', atributoAtaque: 'acuidade', desc: 'Disparo preciso com virotes leves de caça.' },
+    { id: 'preset-besta-compacta', nome: 'Besta Compacta', tipo: 'arma', icone: 'bow', isRanged: true, quantidade: 1, equipado: false, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '1d8+3', tipoEfeito: 'dano', atributoAtaque: 'acuidade', desc: 'Disparo preciso com virotes leves de caça.' },
     { id: 'preset-adaga-ornamentada', nome: 'Adaga Ornamentada', tipo: 'arma', icone: 'slash', quantidade: 1, equipado: false, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '1d6+3', tipoEfeito: 'dano', atributoAtaque: 'acuidade', desc: 'Lâmina oculta rápida e balanceada para Acuidade.' },
     { id: 'preset-armadura-couro', nome: 'Armadura de Couro', tipo: 'armadura', icone: 'armor', quantidade: 1, equipado: false, bonusDefesa: 1, bonusAtributo: '', bonusValor: 0, formula: '', tipoEfeito: 'dano', atributoAtaque: 'fisico', desc: 'Proteção leve e silenciosa (+1 DEF).' },
     { id: 'preset-cota-couro-ferro', nome: 'Cota de Couro e Ferro', tipo: 'armadura', icone: 'armor', quantidade: 1, equipado: false, bonusDefesa: 2, bonusAtributo: '', bonusValor: 0, formula: '', tipoEfeito: 'dano', atributoAtaque: 'fisico', desc: 'Placas reforçadas sobre gibão espesso (+2 DEF).' },
@@ -502,7 +502,7 @@
     moedas: 18,
     inventario: [
       { id: 'inv-abel-casaco', nome: 'Casaco de Desgarrado', tipo: 'armadura', icone: 'armor', quantidade: 1, equipado: true, bonusDefesa: 2, bonusAtributo: '', bonusValor: 0, formula: '', tipoEfeito: 'dano', atributoAtaque: 'acuidade', desc: 'Sobretudo reforçado com placas discretas de couro (+2 DEF).' },
-      { id: 'inv-abel-besta', nome: 'Besta Compacta', tipo: 'arma', icone: 'bow', quantidade: 1, equipado: true, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '1d8+3', tipoEfeito: 'dano', atributoAtaque: 'acuidade', desc: 'Besta leve calibrada para disparos de precisão com Mira.' },
+      { id: 'inv-abel-besta', nome: 'Besta Compacta', tipo: 'arma', icone: 'bow', isRanged: true, quantidade: 1, equipado: true, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '1d8+3', tipoEfeito: 'dano', atributoAtaque: 'acuidade', desc: 'Besta leve calibrada para disparos de precisão com Mira.' },
       { id: 'inv-abel-kit', nome: 'Kit de Mecânica & Alquimia', tipo: 'item', icone: 'gear', quantidade: 1, equipado: false, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '', tipoEfeito: 'dano', atributoAtaque: 'intelecto', desc: 'Estojo completo de engrenagens, calibres e reagentes.' },
       { id: 'inv-abel-pocao', nome: 'Poção de Vitalidade', tipo: 'consumivel', icone: 'potion', quantidade: 2, equipado: false, bonusDefesa: 0, bonusAtributo: '', bonusValor: 0, formula: '1d8+2', tipoEfeito: 'cura', atributoAtaque: 'intelecto', desc: 'Restaura 1d8+2 PV ao ser consumida.' }
     ],
@@ -602,6 +602,7 @@
         icone: 'bow',
         animacao: 'corte',
         requerAtaque: true,
+        isRanged: true,
         atributoAtaque: 'acuidade',
         isDefensiveReaction: false,
         isExtendEffect: false,
@@ -804,8 +805,8 @@
           atributoAtaque: 'fisico',
           isDefensiveReaction: false,
           isExtendEffect: false,
-          condicaoAplicada: 'Caído',
-          desc: 'Manobra de combate (5x/descanso curto, 1 PE, Ação Bônus): derruba o alvo ao chão (Desvantagem).'
+          condicaoAplicada: 'No chão (Derrubado)',
+          desc: 'Manobra de combate (5x/descanso curto, 1 PE, Ação Bônus): derruba o alvo ao chão (Deslocamento pela metade; Vantagem corpo a corpo / Desvantagem à distância).'
         },
         {
           id: 'hab-kalcharo-lenhador',
@@ -1021,8 +1022,8 @@
           atributoAtaque: 'fisico',
           isDefensiveReaction: false,
           isExtendEffect: false,
-          condicaoAplicada: 'Caído',
-          desc: 'Manobra de combate (5x/descanso curto, 1 PE, Ação Bônus): derruba o alvo (Desvantagem).'
+          condicaoAplicada: 'No chão (Derrubado)',
+          desc: 'Manobra de combate (5x/descanso curto, 1 PE, Ação Bônus): derruba o alvo ao chão (Deslocamento pela metade; Vantagem corpo a corpo / Desvantagem à distância).'
         }
       ],
       condicoes: [],

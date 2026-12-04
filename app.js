@@ -398,9 +398,12 @@
 
   function normalizeConditionList(condList) {
     return Array.isArray(condList) ? condList.filter(Boolean).map(function (cond) {
-      const preset = DATA.CONDICOES_PRESETS.find(function (p) { return p.nome === cond.nome; });
-      return Object.assign({}, preset ? {
+      let mappedName = cond.nome === 'Caído' ? 'No chão (Derrubado)' : cond.nome;
+      if (mappedName === 'Sangramento') mappedName = 'Sangrando';
+      const preset = DATA.CONDICOES_PRESETS.find(function (p) { return p.nome === mappedName; });
+      const merged = Object.assign({}, preset ? {
         dotFormula: preset.dotFormula || '',
+        dotPerTurn: Boolean(preset.dotPerTurn),
         rollEffect: preset.rollEffect || '',
         rollPenalty: preset.rollPenalty || 0,
         consumeOnRoll: Boolean(preset.consumeOnRoll),
@@ -408,8 +411,25 @@
         maxStacks: preset.maxStacks || 0,
         damageReduction: preset.damageReduction || 0,
         blocksActions: Boolean(preset.blocksActions),
+        halfMovement: Boolean(preset.halfMovement),
+        isProne: Boolean(preset.isProne),
         icone: preset.icone || 'star'
-      } : {}, cond);
+      } : {}, cond, { nome: mappedName });
+      if (merged.nome === 'No chão (Derrubado)' && merged.rollEffect === 'desvantagem' && !merged.isGmNextRollGrant) {
+        merged.rollEffect = '';
+      }
+      if (merged.nome === 'No chão (Derrubado)') {
+        merged.isProne = true;
+        merged.halfMovement = true;
+      }
+      if (merged.nome === 'Agarrado') {
+        merged.halfMovement = true;
+      }
+      if (merged.nome === 'Sangrando') {
+        merged.dotPerTurn = true;
+        if (!merged.dotFormula) merged.dotFormula = '1d4';
+      }
+      return merged;
     }) : [];
   }
 
@@ -472,6 +492,7 @@
           delayedTelegraph: false,
           isNarrativeOnly: false,
           applyConditionToSelf: false,
+          isRanged: false,
           damageType: 'fisico'
         }, hab);
         if (normalized.specialMechanic === 'lenhador_dobrar') {
@@ -479,6 +500,9 @@
           normalized.requerAtaque = false;
           normalized.isNarrativeOnly = true;
           if (normalized.acao === 'livre') normalized.acao = 'principal';
+        }
+        if (normalized.condicaoAplicada === 'Caído') {
+          normalized.condicaoAplicada = 'No chão (Derrubado)';
         }
         if (normalized.id === 'hab-dux-juramento' || String(normalized.nome || '').toLowerCase() === 'juramento escarlate') {
           normalized.condicaoAplicada = 'Juramento Escarlate';
@@ -1020,6 +1044,40 @@
     return true;
   }
 
+  function triggerTurnStartEffects(char) {
+    if (!char || isCharDead(char) || !Array.isArray(char.condicoes) || char.condicoes.length === 0) return;
+    let totalTurnDmg = 0;
+    let tickedAny = false;
+    char.condicoes.forEach(function (cond) {
+      if (!cond || !cond.dotPerTurn || !cond.dotFormula) return;
+      if (Number(cond.lastTickRound) === Number(state.round)) return;
+      if (char.vida <= 0) return;
+      try {
+        const r = DICE.rollFormula(cond.dotFormula);
+        const before = char.vida;
+        char.vida = Math.max(0, char.vida - r.total);
+        cond.lastTickRound = state.round;
+        cond.turnos = (Number(cond.turnos) || 1) - 1;
+        totalTurnDmg += r.total;
+        tickedAny = true;
+        queueFloatingNumber(char.id, '-' + r.total + ' PV', 'dmg');
+        addLog(
+          '<strong>' + escapeHtml(cond.nome) + '</strong> causou <strong>-' + r.total + ' de dano</strong> em <strong>' + escapeHtml(char.nome) + '</strong> (' + before + ' → ' + char.vida + ' PV • ' + escapeHtml(r.breakdown) + ').',
+          'damage'
+        );
+        showToast(char.nome + ' sofreu -' + r.total + ' PV de ' + cond.nome + '!', true);
+      } catch (_e) {}
+    });
+    if (tickedAny) {
+      char.condicoes = char.condicoes.filter(function (cond) {
+        return !(cond && cond.dotPerTurn && Number(cond.turnos) <= 0);
+      });
+      if (totalTurnDmg > 0) {
+        playEffect3D('fire', totalTurnDmg, char.nome);
+      }
+    }
+  }
+
   function passTurnRandomlyFromDead(deadChar) {
     if (!deadChar) return;
     deadChar.jaAgiu = true;
@@ -1042,18 +1100,22 @@
       }
       addLog('<strong>' + escapeHtml(deadChar.nome) + '</strong> foi derrotado (0 PV) e passou a vez aleatoriamente para <strong>' + escapeHtml(nextChar.nome) + '</strong>!', 'turn');
       showToast(deadChar.nome + ' foi derrotado! Vez passou aleatoriamente para ' + nextChar.nome + '.');
+      triggerTurnStartEffects(nextChar);
     } else {
       state.activeTurnId = null;
     }
   }
 
   function ensureActiveTurnNotDead() {
-    const active = getChar(state.activeTurnId);
-    if (active && isCharDead(active)) {
+    let changed = false;
+    const maxSteps = Math.max(1, state.characters.length + 1);
+    for (let step = 0; step < maxSteps; step += 1) {
+      const active = getChar(state.activeTurnId);
+      if (!active || !isCharDead(active)) break;
       passTurnRandomlyFromDead(active);
-      return true;
+      changed = true;
     }
-    return false;
+    return changed;
   }
 
   function saveState(opts) {
@@ -1195,6 +1257,7 @@
           icone: item.icone || 'sword',
           animacao: 'corte',
           requerAtaque: true,
+          isRanged: Boolean(item.isRanged || item.icone === 'bow' || /disparo|tiro|arco|besta|flecha|arremess/i.test(String(item.nome || ''))),
           atributoAtaque: item.atributoAtaque || 'fisico',
           isDefensiveReaction: false,
           isExtendEffect: false,
@@ -1423,6 +1486,84 @@
     }
   }
 
+  function isCharProne(char) {
+    return Boolean(char && Array.isArray(char.condicoes) && char.condicoes.some(function (cond) {
+      return cond && (cond.isProne || cond.nome === 'No chão (Derrubado)' || cond.nome === 'Caído');
+    }));
+  }
+
+  function getGrappledCondition(char) {
+    if (!char || !Array.isArray(char.condicoes)) return null;
+    return char.condicoes.find(function (cond) {
+      return cond && cond.nome === 'Agarrado';
+    }) || null;
+  }
+
+  function hasHalfMovement(char) {
+    if (!char || !Array.isArray(char.condicoes)) return false;
+    return isCharProne(char) || Boolean(getGrappledCondition(char)) || char.condicoes.some(function (cond) {
+      return Boolean(cond && cond.halfMovement);
+    });
+  }
+
+  function isRangedAttackProfile(hab, label) {
+    if (hab && (hab.isRanged || hab.icone === 'bow')) return true;
+    const text = String((hab && ((hab.nome || '') + ' ' + (hab.desc || ''))) || label || '');
+    return /disparo|tiro|arco|besta|flecha|arremess|mira|longa\s*dist/i.test(text);
+  }
+
+  function getTargetAttackModifiers(attacker, defender, isRanged) {
+    let advantage = false;
+    let disadvantage = false;
+    const reasons = [];
+    if (!defender) return { advantage: false, disadvantage: false, reasons: reasons };
+
+    const grap = getGrappledCondition(defender);
+    if (grap) {
+      if (isRanged) {
+        disadvantage = true;
+        reasons.push('Disparo contra Agarrado (Desvantagem)');
+      } else if (attacker && grap.sourceId && grap.sourceId === attacker.id) {
+        advantage = true;
+        reasons.push('Agarrando o alvo (Vantagem)');
+      }
+    }
+
+    if (isCharProne(defender)) {
+      if (isRanged) {
+        disadvantage = true;
+        reasons.push('Disparo contra No chão/Derrubado (Desvantagem)');
+      } else if (attacker && !isCharProne(attacker)) {
+        advantage = true;
+        reasons.push('Alvo No chão/Derrubado (Vantagem)');
+      }
+    }
+
+    return { advantage: advantage, disadvantage: disadvantage, reasons: reasons };
+  }
+
+  function combineRollModes(baseMode, extraMod) {
+    const base = baseMode || { advantage: false, disadvantage: false, penalty: 0, reasons: [] };
+    const extra = extraMod || { advantage: false, disadvantage: false, reasons: [] };
+    const hasAdv = Boolean(base.advantage || extra.advantage);
+    const hasDis = Boolean(base.disadvantage || extra.disadvantage);
+    const reasons = (base.reasons || []).concat(extra.reasons || []);
+    if (hasAdv && hasDis) {
+      return {
+        advantage: false,
+        disadvantage: false,
+        penalty: Number(base.penalty) || 0,
+        reasons: reasons.concat('Vantagem/Desvantagem anuladas')
+      };
+    }
+    return {
+      advantage: hasAdv,
+      disadvantage: hasDis,
+      penalty: Number(base.penalty) || 0,
+      reasons: reasons
+    };
+  }
+
   function getEffectiveRollMode(char, attrKey) {
     let hasAdv = !isPlayerView() && state.rollMode === 'vantagem';
     let hasDis = !isPlayerView() && state.rollMode === 'desvantagem';
@@ -1441,7 +1582,7 @@
           hasAdv = true;
           reasons.push(cond.isGmNextRollGrant ? cond.nome : 'Vantagem (Condição)');
         }
-        if (cond.rollEffect === 'desvantagem' || cond.nome === 'Desvantagem' || cond.nome === 'Caído') {
+        if (cond.rollEffect === 'desvantagem' || cond.nome === 'Desvantagem') {
           hasDis = true;
           reasons.push(cond.nome);
         }
@@ -2183,6 +2324,10 @@
     if ((char.condicoes || []).some(function (c) { return c.blocksActions || c.nome === 'Atordoado'; })) notes.push('Atordoado ativo');
     if ((char.condicoes || []).some(function (c) { return c.damageReduction > 0 || c.nome === 'Protegido'; })) notes.push('Protegido (-2 dano)');
     if (Number(char.resistenciaFisica) > 0) notes.push('Pele Grossa (-' + Number(char.resistenciaFisica) + ' dano físico)');
+    if ((char.condicoes || []).some(function (c) { return c && (c.nome === 'Sangrando' || c.dotPerTurn); })) {
+      notes.push('Sangrando (-1d4 PV por turno)');
+    }
+    if (hasHalfMovement(char)) notes.push('Deslocamento reduzido pela metade');
     if (char.movimentosLentos) notes.push('Movimentos Lentos (ataques físicos chegam no próx. turno)');
     if (notes.length > 0) {
       els.autoCondNotice.hidden = false;
@@ -2484,6 +2629,18 @@
         : '';
 
       const isDelayedHit = Boolean(hab.requerAtaque && (hab.delayedTelegraph || char.movimentosLentos));
+      const habIsRanged = Boolean(hab.requerAtaque && isRangedAttackProfile(hab, hab.nome));
+      let targetModPreviewHtml = '';
+      if (hab.requerAtaque && primaryTarget) {
+        const tMod = getTargetAttackModifiers(char, primaryTarget, habIsRanged);
+        if (tMod.advantage && !tMod.disadvantage) {
+          targetModPreviewHtml = '<span class="ability-tag tag-heal" title="' + escapeHtml(tMod.reasons.join(' • ')) + '">Vantagem vs alvo</span>';
+        } else if (tMod.disadvantage && !tMod.advantage) {
+          targetModPreviewHtml = '<span class="ability-tag tag-cond" title="' + escapeHtml(tMod.reasons.join(' • ')) + '">Desvantagem vs alvo</span>';
+        } else if (tMod.advantage && tMod.disadvantage) {
+          targetModPreviewHtml = '<span class="ability-tag" title="' + escapeHtml(tMod.reasons.join(' • ')) + '">Vant./Desv. anuladas</span>';
+        }
+      }
       const aoeBtnHtml = hab.isAoE
         ? '<button type="button" class="btn-mini btn-aoe-select" data-select-aoe-targets="true">Selecionar Todos no Raio (1,5m)</button>'
         : '';
@@ -2504,6 +2661,8 @@
           (hab.requerAtaque
             ? '<span class="ability-tag">Teste: 1d20 ' + formatSigned(atkMod) + ' (' + attrMeta.abbr + ')</span>'
             : (isNarr ? '<span class="ability-tag">Uso Narrativo</span>' : (!hab.isPassive ? '<span class="ability-tag">Efeito Direto</span>' : ''))) +
+          (habIsRanged ? '<span class="ability-tag">Disparo (Longa Dist.)</span>' : '') +
+          targetModPreviewHtml +
           (isDelayedHit ? '<span class="ability-tag tag-cond">Chega no Próx. Turno</span>' : '') +
           (hab.formula && !isNarr ? '<span class="ability-tag ' + formulaTagClass + '">' + escapeHtml(formulaLabel) + '</span>' : '') +
           (hab.condicaoAplicada ? '<span class="ability-tag tag-cond">' + (hab.applyConditionToSelf ? 'Em si: ' : 'Aplica: ') + escapeHtml(hab.condicaoAplicada) + (hab.duracaoTurnos ? (' (' + hab.duracaoTurnos + 't)') : '') + '</span>' : '') +
@@ -3152,14 +3311,16 @@
       return {
         nome: eqWeapon.nome,
         atributoAtaque: eqWeapon.atributoAtaque || 'fisico',
-        formula: eqWeapon.formula
+        formula: eqWeapon.formula,
+        isRanged: isRangedAttackProfile(eqWeapon, eqWeapon.nome)
       };
     }
     const fis = Math.max(0, getEffectiveAttr(defender, 'fisico'));
     return {
       nome: 'Golpe Desarmado',
       atributoAtaque: 'fisico',
-      formula: '1d4' + (fis > 0 ? '+' + fis : '')
+      formula: '1d4' + (fis > 0 ? '+' + fis : ''),
+      isRanged: false
     };
   }
 
@@ -3198,6 +3359,7 @@
       attrKey: ctx.attrKey || 'acuidade',
       baseMod: Number(ctx.baseMod) || 0,
       usedSoulD4: usedSoulD4,
+      isRanged: Boolean(ctx.isRanged),
       formula: ctx.formula || '',
       tipoEfeito: ctx.tipoEfeito || 'dano',
       damageType: ctx.damageType || 'fisico',
@@ -3411,7 +3573,7 @@
       targetList.forEach(function (t) {
         let condAdded = '';
         if (a.condicaoAplicada) {
-          applyConditionPresetToTargets(a.condicaoAplicada, a.duracaoTurnos || 2, [t]);
+          applyConditionPresetToTargets(a.condicaoAplicada, a.duracaoTurnos || 2, [t], { sourceId: a.attackerId, sourceName: attackerName });
           condAdded = a.condicaoAplicada;
           addLog('<strong>' + escapeHtml(a.condicaoAplicada) + '</strong> aplicada em ' + escapeHtml(t.nome) + '.', 'info');
         }
@@ -3527,7 +3689,9 @@
       picked = 'skip';
     }
 
-    const atkMode = getEffectiveRollMode(attacker, ctx.attrKey);
+    const baseAtkMode = getEffectiveRollMode(attacker, ctx.attrKey);
+    const targetAtkMod = getTargetAttackModifiers(attacker, defender, Boolean(ctx.isRanged));
+    const atkMode = combineRollModes(baseAtkMode, targetAtkMod);
     const atkNetMod = ctx.baseMod - (atkMode.penalty || 0);
     const defBase = getEffectiveDefense(defender);
     const prof = getProficiencyBonus(defender);
@@ -3537,7 +3701,8 @@
       disadvantage: atkMode.disadvantage,
       soulD4: ctx.usedSoulD4
     }, effectiveTargetDef);
-    const atkPenNote = atkMode.penalty > 0 ? (' [-' + atkMode.penalty + ']') : '';
+    const atkPenNote = (atkMode.penalty > 0 ? (' [-' + atkMode.penalty + ']') : '') +
+      (targetAtkMod.reasons.length > 0 ? (' [' + targetAtkMod.reasons.join(' • ') + ']') : '');
     ctx.usedSoulD4 = false;
     consumeAfterRollConditions(attacker, ctx.attrKey);
 
@@ -3603,7 +3768,9 @@
         addLog('<strong>' + escapeHtml(attacker.nome) + '</strong> acertou (' + atkRes.total + ' vs DEF ' + defBase + '); <strong>' + escapeHtml(defender.nome) + '</strong> não conseguiu abrir espaço para Contra-atacar.', 'info');
       } else {
         const counterProfile = getDefenderCounterProfile(defender);
-        const defMode = getEffectiveRollMode(defender, counterProfile.atributoAtaque);
+        const defBaseMode = getEffectiveRollMode(defender, counterProfile.atributoAtaque);
+        const defTargetMod = getTargetAttackModifiers(defender, attacker, Boolean(counterProfile.isRanged));
+        const defMode = combineRollModes(defBaseMode, defTargetMod);
         const cMod = getEffectiveAttr(defender, counterProfile.atributoAtaque) - (defMode.penalty || 0);
         const counterRes = DICE.rollD20(cMod, { advantage: defMode.advantage, disadvantage: defMode.disadvantage });
         consumeAfterRollConditions(defender, counterProfile.atributoAtaque);
@@ -3657,7 +3824,7 @@
         ctx.critTargetId = defender.id;
       }
       if (ctx.condicaoAplicada) {
-        applyConditionPresetToTargets(ctx.condicaoAplicada, ctx.duracaoTurnos || 2, [defender]);
+        applyConditionPresetToTargets(ctx.condicaoAplicada, ctx.duracaoTurnos || 2, [defender], { sourceId: attacker.id, sourceName: attacker.nome });
         recordedCond = ctx.condicaoAplicada;
         addLog('<strong>' + escapeHtml(ctx.condicaoAplicada) + '</strong> aplicada em ' + escapeHtml(defender.nome) + '.', 'info');
       }
@@ -3795,6 +3962,7 @@
       }
     }
     const extraCustom = (els.attackCustomMod && !customLabel) ? (parseInt(els.attackCustomMod.value, 10) || 0) : 0;
+    const isRangedAtk = Boolean(options.isRanged || isRangedAttackProfile(null, label));
     if (attrKey === 'fisico' || attrKey === 'acuidade') {
       attacker.manobraWindowOpen = true;
     }
@@ -3806,6 +3974,7 @@
         label: label,
         attrKey: attrKey,
         baseMod: baseMod + extraCustom,
+        isRanged: isRangedAtk,
         formula: '',
         tipoEfeito: 'dano',
         condicaoAplicada: '',
@@ -3821,7 +3990,9 @@
       state.useSoulD4 = false;
     }
 
-    const effMode = getEffectiveRollMode(attacker, attrKey);
+    const baseAtkMode = getEffectiveRollMode(attacker, attrKey);
+    const targetAtkMod = getTargetAttackModifiers(attacker, targets[0], isRangedAtk);
+    const effMode = combineRollModes(baseAtkMode, targetAtkMod);
     const totalMod = baseMod + extraCustom - (effMode.penalty || 0);
     const primaryTargetDef = targets[0] ? getEffectiveDefense(targets[0]) : 10;
     const res = rollAttackD20(totalMod, {
@@ -3829,7 +4000,8 @@
       disadvantage: effMode.disadvantage,
       soulD4: usedSoul
     }, primaryTargetDef);
-    const penNote = effMode.penalty > 0 ? (' [-' + effMode.penalty + ']') : '';
+    const penNote = (effMode.penalty > 0 ? (' [-' + effMode.penalty + ']') : '') +
+      (targetAtkMod.reasons.length > 0 ? (' [' + targetAtkMod.reasons.join(' • ') + ']') : '');
     consumeAfterRollConditions(attacker, attrKey);
 
     playDiceAnimation(label, res.total, 20, res.breakdown + penNote, { isNat20: res.isNat20, isNat1: res.isNat1 });
@@ -4010,12 +4182,17 @@
     renderAll();
   }
 
-  function applyConditionPresetToTargets(condName, duration, targets) {
+  function applyConditionPresetToTargets(condName, duration, targets, opts) {
     if (!condName || !targets || targets.length === 0) return;
-    const preset = DATA.CONDICOES_PRESETS.find(function (p) { return p.nome === condName; }) || {
-      nome: condName, cor: '#64748b', tipo: 'negativa', turnosPadrao: duration || 2
+    const options = opts || {};
+    let mappedName = condName === 'Caído' ? 'No chão (Derrubado)' : condName;
+    if (mappedName === 'Sangramento') mappedName = 'Sangrando';
+    const preset = DATA.CONDICOES_PRESETS.find(function (p) { return p.nome === mappedName; }) || {
+      nome: mappedName, cor: '#64748b', tipo: 'negativa', turnosPadrao: duration || 2
     };
     const dur = Math.max(1, Number(duration) || preset.turnosPadrao || 2);
+    const sourceId = options.sourceId || '';
+    const sourceName = options.sourceName || '';
     targets.forEach(function (t) {
       if (preset.stackable) {
         const existing = t.condicoes.find(function (c) { return c.nome === preset.nome; });
@@ -4024,10 +4201,15 @@
           existing.turnos = Math.max(existing.turnos || 1, dur);
           return;
         }
-      } else if (preset.unique) {
+      } else if (preset.unique || preset.nome === 'Agarrado' || preset.isProne) {
         const existingUnique = t.condicoes.find(function (c) { return c.nome === preset.nome; });
         if (existingUnique) {
           existingUnique.turnos = Math.max(existingUnique.turnos || 1, dur);
+          if (sourceId) existingUnique.sourceId = sourceId;
+          if (sourceName) {
+            existingUnique.sourceName = sourceName;
+            if (preset.nome === 'Agarrado') existingUnique.detalhe = 'por ' + sourceName;
+          }
           return;
         }
       }
@@ -4038,6 +4220,8 @@
         tipo: preset.tipo,
         icone: preset.icone || 'star',
         dotFormula: preset.dotFormula || '',
+        dotPerTurn: Boolean(preset.dotPerTurn),
+        lastTickRound: 0,
         rollEffect: preset.rollEffect || '',
         rollPenalty: preset.rollPenalty || 0,
         consumeOnRoll: Boolean(preset.consumeOnRoll),
@@ -4046,8 +4230,12 @@
         stacks: preset.stackable ? 1 : 0,
         damageReduction: preset.damageReduction || 0,
         blocksActions: Boolean(preset.blocksActions),
+        halfMovement: Boolean(preset.halfMovement),
+        isProne: Boolean(preset.isProne),
+        sourceId: sourceId,
+        sourceName: sourceName,
         turnos: dur,
-        detalhe: ''
+        detalhe: (preset.nome === 'Agarrado' && sourceName) ? ('por ' + sourceName) : ''
       });
     });
   }
@@ -4133,6 +4321,7 @@
       label: entry.label,
       attrKey: entry.attrKey || 'fisico',
       baseMod: Number(entry.baseMod) || getEffectiveAttr(attacker, entry.attrKey || 'fisico'),
+      isRanged: Boolean(entry.isRanged),
       formula: entry.formula || '',
       tipoEfeito: entry.tipoEfeito || 'dano',
       damageType: entry.damageType || 'fisico',
@@ -4290,6 +4479,7 @@
     }
 
     if (hab.requerAtaque) {
+      const habIsRanged = isRangedAttackProfile(hab, hab.nome);
       if (hab.formula && els.damageFormulaInput) {
         els.damageFormulaInput.value = hab.formula;
       }
@@ -4302,6 +4492,7 @@
           label: hab.nome,
           attrKey: hab.atributoAtaque || 'fisico',
           baseMod: getEffectiveAttr(char, hab.atributoAtaque || 'fisico'),
+          isRanged: habIsRanged,
           formula: hab.formula || '',
           tipoEfeito: hab.tipoEfeito || 'dano',
           damageType: hab.damageType || 'fisico',
@@ -4328,6 +4519,7 @@
         label: hab.nome,
         attrKey: hab.atributoAtaque || 'acuidade',
         baseMod: getEffectiveAttr(char, hab.atributoAtaque || 'acuidade'),
+        isRanged: habIsRanged,
         formula: hab.formula || '',
         tipoEfeito: hab.tipoEfeito || 'dano',
         damageType: hab.damageType || 'fisico',
@@ -4352,7 +4544,7 @@
     }
 
     if (hab.condicaoAplicada && !hab.applyConditionToSelf && targets.length > 0) {
-      applyConditionPresetToTargets(hab.condicaoAplicada, hab.duracaoTurnos || 2, targets);
+      applyConditionPresetToTargets(hab.condicaoAplicada, hab.duracaoTurnos || 2, targets, { sourceId: char.id, sourceName: char.nome });
       addLog('<strong>' + escapeHtml(hab.condicaoAplicada) + '</strong> aplicada em ' + targets.map(function (t) { return escapeHtml(t.nome); }).join(', ') + '.', 'info');
     }
 
@@ -4551,12 +4743,14 @@
       if (!isPlayerView()) state.selectedId = best.id;
       playDiceAnimation('Iniciativa: ' + best.nome, best.iniciativa, 20, 'Maior iniciativa inicia', {});
       addLog('<strong>Iniciativa Estratégica (Rodada 1):</strong> <strong>' + escapeHtml(best.nome) + '</strong> (' + best.iniciativa + ') começa!', 'turn');
+      triggerTurnStartEffects(best);
     }
     saveState();
     renderAll();
   }
 
   function startNextRound() {
+    const finishedRound = state.round;
     state.round += 1;
     let totalDotDmg = 0;
     let lastDotTarget = '';
@@ -4567,7 +4761,12 @@
       c.acoes.bonus = c.acoes.bonusMax;
       c.acoes.reacao = c.acoes.reacaoMax;
       if (Array.isArray(c.condicoes) && c.condicoes.length > 0) {
+        const nextConds = [];
         c.condicoes.forEach(function (cond) {
+          if (cond.dotPerTurn && Number(cond.lastTickRound) === Number(finishedRound)) {
+            if (cond.turnos > 0) nextConds.push(cond);
+            return;
+          }
           if (c.vida > 0 && cond.dotFormula) {
             try {
               const r = DICE.rollFormula(cond.dotFormula);
@@ -4578,10 +4777,11 @@
               addLog('<strong>' + escapeHtml(cond.nome) + '</strong> causou <strong>-' + r.total + '</strong> em ' + escapeHtml(c.nome) + '.', 'damage');
             } catch (_e) {}
           }
+          const updated = Object.assign({}, cond, { turnos: (Number(cond.turnos) || 1) - 1 });
+          if (updated.dotPerTurn) updated.lastTickRound = finishedRound;
+          if (updated.turnos > 0) nextConds.push(updated);
         });
-        c.condicoes = c.condicoes
-          .map(function (cond) { return Object.assign({}, cond, { turnos: cond.turnos - 1 }); })
-          .filter(function (cond) { return cond.turnos > 0; });
+        c.condicoes = nextConds;
       }
       if (isCharDead(c)) {
         c.jaAgiu = true;
@@ -4692,7 +4892,8 @@
   function handleCritApplyLesion() {
     const target = getChar(state.criticalContext?.targetId) || getPrimaryTarget();
     if (!target) return;
-    const condNome = els.critConditionType.value || 'Sangramento';
+    let condNome = els.critConditionType.value || 'Sangrando';
+    if (condNome === 'Sangramento') condNome = 'Sangrando';
     const part = (els.critBodyPart.value || '').trim() || 'Membro';
     const preset = DATA.CONDICOES_PRESETS.find(function (p) { return p.nome === condNome; });
     target.condicoes.push({
@@ -4703,6 +4904,8 @@
       tipo: 'negativa',
       icone: preset ? preset.icone : 'drop',
       dotFormula: preset ? (preset.dotFormula || '') : '',
+      dotPerTurn: Boolean(preset && preset.dotPerTurn),
+      lastTickRound: 0,
       turnos: preset ? preset.turnosPadrao : 2
     });
     addLog('<strong>CRÍTICO:</strong> ' + escapeHtml(target.nome) + ' recebeu ' + escapeHtml(condNome) + ' (' + escapeHtml(part) + ').', 'crit');
@@ -6197,6 +6400,7 @@
       state.activeTurnId = nextChar.id;
       if (!isPlayerView()) state.selectedId = nextChar.id;
       addLog('<strong>Turno de ' + escapeHtml(nextChar.nome) + '</strong> (Iniciativa Estratégica — Rodada ' + state.round + ').', 'turn');
+      triggerTurnStartEffects(nextChar);
       const hasPendingSlow = (state.delayedAttacks || []).some(function (d) { return d.attackerId === nextChar.id; });
       if (hasPendingSlow) {
         showToast(nextChar.nome + ' tem golpe lento pronto para descarregar neste turno!', true);
