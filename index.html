@@ -25,7 +25,7 @@
         <div class="brand-mark">RPG</div>
         <div>
           <h1>Crônicas da Mesa</h1>
-          <p>Fichas, combate tático e iniciativa pipoca</p>
+          <p>Fichas, combate tático e iniciativa estratégica</p>
         </div>
       </div>
 
@@ -92,14 +92,14 @@
         </div>
         <div class="brand-titles">
           <div class="brand-title-row">
-            <strong>Iniciativa Pipoca</strong>
+            <strong>Iniciativa Estratégica</strong>
             <span id="popcornProgress" class="soft-pill">Agiram: 0/0</span>
           </div>
           <p id="turnStatusText" class="turn-status-text">Mesa pronta para iniciar</p>
         </div>
       </div>
 
-      <div id="initiativeStrip" class="initiative-strip" aria-label="Ordem de Iniciativa Pipoca"></div>
+      <div id="initiativeStrip" class="initiative-strip" aria-label="Ordem de Iniciativa Estratégica"></div>
 
       <div class="top-actions">
         <button id="btnRollInitiative" class="btn-primary btn-sm" title="Rolar 1d20 + Acuidade/Impulso para todos" data-gm-only="true">
@@ -285,13 +285,26 @@
             <div class="section-header-bar">
               <h3>1. Escolha o Atributo</h3>
               <div class="roll-modifiers">
-                <div id="rollModeGroup" class="segmented-control" role="group">
+                <div id="rollModeGroup" class="segmented-control" role="group" data-gm-only="true">
                   <button type="button" class="seg-btn active" data-mode="normal">Normal</button>
                   <button type="button" class="seg-btn" data-mode="vantagem">Vantagem</button>
                   <button type="button" class="seg-btn" data-mode="desvantagem">Desvant.</button>
                 </div>
                 <button id="toggleSoulD4" type="button" class="btn-soul-toggle">+1d4 Alma</button>
               </div>
+            </div>
+            <div id="gmRollGrantBar" class="gm-grant-bar" data-gm-only="true">
+              <span class="gm-grant-label">Próximo Teste (Mestre):</span>
+              <select id="gmRollGrantAttr" aria-label="Atributo do próximo teste">
+                <option value="">Qualquer Atributo</option>
+                <option value="fisico">Físico</option>
+                <option value="presenca">Presença</option>
+                <option value="intelecto">Intelecto</option>
+                <option value="acuidade">Acuidade</option>
+                <option value="impulso">Impulso</option>
+              </select>
+              <button id="btnGrantAdvantage" type="button" class="btn-mini btn-grant-adv">+ Vantagem</button>
+              <button id="btnGrantDisadvantage" type="button" class="btn-mini btn-grant-dis">+ Desvantagem</button>
             </div>
             <div id="attributesGrid" class="attributes-grid"></div>
 
@@ -383,25 +396,6 @@
 
               <div id="selectedTargetsBar" class="selected-targets-bar"></div>
               <div id="targetInfoBadge" class="target-summary">Selecione um ou mais alvos.</div>
-
-              <div class="combat-toggles-row">
-                <label class="checkbox-inline" data-gm-only="true">
-                  <input id="chkSpendAction" type="checkbox" checked />
-                  <span>Gastar ação</span>
-                </label>
-                <label class="checkbox-inline" data-gm-only="true">
-                  <input id="chkAutoApplyDamage" type="checkbox" checked />
-                  <span>Dano/cura automáticos</span>
-                </label>
-                <label class="checkbox-inline">
-                  <input id="chkEnableAnims" type="checkbox" checked />
-                  <span>Animações 3D</span>
-                </label>
-                <label class="checkbox-inline" data-gm-only="true">
-                  <input id="chkReactionPopup" type="checkbox" checked />
-                  <span>Popup de Reação</span>
-                </label>
-              </div>
 
               <div id="gmDiceFudgeBar" class="gm-fudge-bar" data-gm-only="true">
                 <span class="gm-fudge-label">Escudo do Mestre:</span>
@@ -545,7 +539,7 @@
       </div>
 
       <div class="hud-turn-cluster">
-        <button id="btnPassTurn" class="hourglass-btn" type="button" title="Passar turno (Iniciativa Pipoca)">
+        <button id="btnPassTurn" class="hourglass-btn" type="button" title="Passar turno (Iniciativa Estratégica)">
           <svg viewBox="0 0 24 24" class="hourglass-svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M6 3h12M6 21h12M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/>
           </svg>
@@ -802,7 +796,7 @@
   <div id="modalInitiativePicker" class="modal-backdrop" hidden>
     <div class="modal-dialog modal-md surface-card">
       <div class="modal-header">
-        <h3>Iniciativa Pipoca — Escolher Próximo</h3>
+        <h3>Iniciativa Estratégica — Escolher Próximo</h3>
         <button type="button" class="modal-close" data-close-modal="modalInitiativePicker">&times;</button>
       </div>
       <div class="modal-body">
@@ -875,7 +869,7 @@
       </div>
       <div class="modal-body rules-body">
         <article class="rule-card">
-          <h4>Iniciativa Pipoca (Estratégica)</h4>
+          <h4>Iniciativa Estratégica</h4>
           <p>Ao rolar iniciativa, inicia o turno quem tirar o maior valor. Após agir no turno, o jogador ativo escolhe quem será o próximo na ordem até que todos tenham jogado na rodada (sem repetir jogador).</p>
         </article>
         <article class="rule-card">
@@ -1198,6 +1192,7 @@
   <script src="dice.js"></script>
   <script src="dice3d.js"></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script>if (typeof window.Peer !== 'function') { document.write('<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"><\\/script>'); }</script>
   <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>

@@ -4,6 +4,20 @@
   const ROOM_STORAGE_KEY = 'rpg_room_code_v1';
   const PEER_PREFIX = 'cronicas-rpg-v6-';
   const BC_PREFIX = 'cronicas_rpg_sync_';
+  const CHUNK_SIZE = 45000;
+  const PEER_OPTIONS = {
+    debug: 0,
+    pingInterval: 5000,
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' },
+        { urls: 'stun:global.stun.twilio.com:3478' }
+      ]
+    }
+  };
 
   let mode = 'idle'; // 'idle' | 'host' | 'client'
   let roomCode = '';
@@ -12,8 +26,15 @@
   const clientConns = new Map();
   let bc = null;
   let reconnectTimer = null;
+  let connAttemptTimer = null;
+  let hostRetryTimer = null;
+  let hostRetryCount = 0;
   let heartbeatTimer = null;
   let lastPongAt = 0;
+  let bcHostSeen = false;
+  let pendingPlayerSync = null;
+  let pendingReactionChoice = null;
+  const incomingChunks = new Map();
   const HEARTBEAT_INTERVAL_MS = 12000;
   let activeHandlers = {};
   let currentStatus = 'offline'; // 'offline' | 'connecting' | 'online' | 'error'
@@ -132,14 +153,59 @@
   function sendToConn(conn, msg) {
     if (!conn || !conn.open) return;
     try {
-      conn.send(msg);
+      const str = JSON.stringify(msg);
+      if (str.length <= CHUNK_SIZE) {
+        conn.send(msg);
+        return;
+      }
+      const total = Math.ceil(str.length / CHUNK_SIZE);
+      const id = 'ck_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+      for (let i = 0; i < total; i += 1) {
+        conn.send({
+          type: 'CHUNK',
+          id: id,
+          idx: i,
+          total: total,
+          data: str.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE)
+        });
+      }
     } catch (_err) {}
   }
 
   function handleIncomingMessage(msg, sourceConn) {
+    if (msg && msg.type === 'CHUNK' && msg.id) {
+      const now = Date.now();
+      incomingChunks.forEach(function (val, key) {
+        if (now - val.ts > 15000) incomingChunks.delete(key);
+      });
+      const total = Math.max(1, Number(msg.total) || 1);
+      const idx = Number(msg.idx);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= total) return;
+      let entry = incomingChunks.get(msg.id);
+      if (!entry) {
+        entry = { ts: now, total: total, received: 0, parts: new Array(total) };
+        incomingChunks.set(msg.id, entry);
+      }
+      if (entry.parts[idx] === undefined) {
+        entry.parts[idx] = String(msg.data || '');
+        entry.received += 1;
+      }
+      if (entry.received >= entry.total) {
+        incomingChunks.delete(msg.id);
+        try {
+          const parsed = JSON.parse(entry.parts.join(''));
+          if (parsed && typeof parsed === 'object') {
+            handleIncomingMessage(parsed, sourceConn);
+          }
+        } catch (_err) {}
+      }
+      return;
+    }
+
     if (mode === 'host') {
       if (msg.type === 'PING') {
-        const pong = { type: 'PONG', ts: msg.ts || Date.now() };
+        const hostRev = typeof activeHandlers.getSyncRev === 'function' ? Number(activeHandlers.getSyncRev()) || 0 : 0;
+        const pong = { type: 'PONG', ts: msg.ts || Date.now(), hostRev: hostRev };
         if (sourceConn) sendToConn(sourceConn, pong);
         else postBc(pong);
         return;
@@ -180,15 +246,23 @@
     if (mode === 'client') {
       if (msg.type === 'PONG') {
         lastPongAt = Date.now();
+        if (msg.hostRev && typeof activeHandlers.getSyncRev === 'function') {
+          const localRev = Number(activeHandlers.getSyncRev()) || 0;
+          if (Number(msg.hostRev) > localRev && hostConn && hostConn.open) {
+            sendToConn(hostConn, { type: 'REQUEST_SYNC' });
+          }
+        }
         return;
       }
       if (msg.type === 'RESOURCE_PATCH' && msg.payload) {
+        if (!sourceConn) bcHostSeen = true;
         if (typeof activeHandlers.onResourcePatch === 'function') {
           activeHandlers.onResourcePatch(msg.payload);
         }
         return;
       }
       if (msg.type === 'STATE_SYNC' && msg.payload) {
+        if (!sourceConn) bcHostSeen = true;
         if (typeof activeHandlers.onStateSync === 'function') {
           activeHandlers.onStateSync(msg.payload);
         }
@@ -223,15 +297,25 @@
           scheduleClientReconnect(targetPeerId);
           return;
         }
-        sendToConn(hostConn, { type: 'PING', ts: Date.now() });
+        const clientRev = typeof activeHandlers.getSyncRev === 'function' ? Number(activeHandlers.getSyncRev()) || 0 : 0;
+        sendToConn(hostConn, { type: 'PING', ts: Date.now(), clientRev: clientRev });
       }
     }, HEARTBEAT_INTERVAL_MS);
   }
 
-  function disconnect() {
+  function resetConnectionState(preserveHostRetries) {
     stopClientHeartbeat();
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
+    clearTimeout(connAttemptTimer);
+    connAttemptTimer = null;
+    clearTimeout(hostRetryTimer);
+    hostRetryTimer = null;
+    if (!preserveHostRetries) hostRetryCount = 0;
+    bcHostSeen = false;
+    pendingPlayerSync = null;
+    pendingReactionChoice = null;
+    incomingChunks.clear();
     mode = 'idle';
     currentStatus = 'offline';
     clientConns.forEach(function (c) {
@@ -250,11 +334,15 @@
       try { bc.close(); } catch (_err) {}
       bc = null;
     }
+  }
+
+  function disconnect() {
+    resetConnectionState(false);
     emitStatus('Offline', 'offline');
   }
 
-  function startHost(code, handlers) {
-    disconnect();
+  function startHost(code, handlers, isRetry) {
+    resetConnectionState(Boolean(isRetry));
     roomCode = setRoomCode(code);
     activeHandlers = handlers || {};
     mode = 'host';
@@ -273,7 +361,7 @@
     }
 
     try {
-      peer = new global.Peer(PEER_PREFIX + roomCode.toLowerCase(), { debug: 0 });
+      peer = new global.Peer(PEER_PREFIX + roomCode.toLowerCase(), PEER_OPTIONS);
     } catch (_err) {
       currentStatus = 'online';
       emitStatus('Sala ' + roomCode + ' (Local)', 'online');
@@ -282,6 +370,7 @@
 
     peer.on('open', function () {
       if (mode !== 'host') return;
+      hostRetryCount = 0;
       currentStatus = 'online';
       emitStatus('Sala ' + roomCode + ' • Online (0 jog.)', 'online');
     });
@@ -319,6 +408,17 @@
       if (mode !== 'host') return;
       const errType = err && err.type ? String(err.type) : '';
       if (errType === 'unavailable-id') {
+        if (hostRetryCount < 3) {
+          hostRetryCount += 1;
+          currentStatus = 'connecting';
+          emitStatus('Reconectando sala ' + roomCode + '...', 'connecting');
+          clearTimeout(hostRetryTimer);
+          hostRetryTimer = setTimeout(function () {
+            if (mode !== 'host') return;
+            startHost(roomCode, activeHandlers, true);
+          }, 2500);
+          return;
+        }
         currentStatus = 'error';
         emitStatus('Código ' + roomCode + ' já em uso — troque o código', 'error');
       } else {
@@ -340,26 +440,46 @@
   function openConnToHost(targetPeerId) {
     if (!peer || peer.destroyed || mode !== 'client') return;
     try {
-      if (hostConn) {
-        try { hostConn.close(); } catch (_err) {}
-        hostConn = null;
-      }
-      const conn = peer.connect(targetPeerId, { reliable: true });
+      clearTimeout(connAttemptTimer);
+      const prevConn = hostConn;
+      const conn = peer.connect(targetPeerId, { reliable: true, serialization: 'json' });
       hostConn = conn;
+      if (prevConn && prevConn !== conn) {
+        try { prevConn.close(); } catch (_err) {}
+      }
+      connAttemptTimer = setTimeout(function () {
+        if (conn !== hostConn || mode !== 'client' || conn.open) return;
+        try { conn.close(); } catch (_err) {}
+        currentStatus = 'connecting';
+        emitStatus('Reconectando à sala ' + roomCode + '...', 'connecting');
+        scheduleClientReconnect(targetPeerId);
+      }, 8000);
       conn.on('open', function () {
-        if (mode !== 'client') return;
+        if (conn !== hostConn || mode !== 'client') return;
+        clearTimeout(connAttemptTimer);
         lastPongAt = Date.now();
         currentStatus = 'online';
         emitStatus('Conectado à sala ' + roomCode, 'online');
         startClientHeartbeat(targetPeerId);
+        if (pendingPlayerSync) {
+          sendToConn(conn, { type: 'PLAYER_SYNC', payload: pendingPlayerSync });
+          pendingPlayerSync = null;
+        }
+        if (pendingReactionChoice) {
+          sendToConn(conn, { type: 'REACTION_CHOICE', payload: pendingReactionChoice });
+          pendingReactionChoice = null;
+        }
         sendToConn(conn, { type: 'REQUEST_SYNC' });
       });
       conn.on('data', function (msg) {
+        if (conn !== hostConn || mode !== 'client') return;
         if (msg && typeof msg === 'object') {
           handleIncomingMessage(msg, conn);
         }
       });
       conn.on('close', function () {
+        if (conn !== hostConn) return;
+        clearTimeout(connAttemptTimer);
         stopClientHeartbeat();
         if (mode !== 'client') return;
         currentStatus = 'connecting';
@@ -367,7 +487,8 @@
         scheduleClientReconnect(targetPeerId);
       });
       conn.on('error', function () {
-        if (mode !== 'client') return;
+        if (conn !== hostConn || mode !== 'client') return;
+        clearTimeout(connAttemptTimer);
         scheduleClientReconnect(targetPeerId);
       });
     } catch (_err) {
@@ -397,7 +518,7 @@
 
     const targetPeerId = PEER_PREFIX + roomCode.toLowerCase();
     try {
-      peer = new global.Peer(undefined, { debug: 0 });
+      peer = new global.Peer(undefined, PEER_OPTIONS);
     } catch (_err) {
       emitStatus('Sala ' + roomCode + ' (Abas locais)', 'connecting');
       return;
@@ -477,14 +598,24 @@
   function sendPlayerSync(payload) {
     if (mode !== 'client') return;
     const msg = { type: 'PLAYER_SYNC', payload: payload };
-    sendToConn(hostConn, msg);
+    if (hostConn && hostConn.open) {
+      sendToConn(hostConn, msg);
+    } else {
+      pendingPlayerSync = payload;
+      requestSync();
+    }
     postBc(msg);
   }
 
   function sendReactionChoice(payload) {
     if (mode !== 'client') return;
     const msg = { type: 'REACTION_CHOICE', payload: payload };
-    sendToConn(hostConn, msg);
+    if (hostConn && hostConn.open) {
+      sendToConn(hostConn, msg);
+    } else {
+      pendingReactionChoice = payload;
+      requestSync();
+    }
     postBc(msg);
   }
 
@@ -495,8 +626,12 @@
     postBc(msg);
   }
 
+  function isP2pOpen() {
+    return mode === 'client' && Boolean(hostConn && hostConn.open);
+  }
+
   function isConnectedClient() {
-    return mode === 'client' && ((hostConn && hostConn.open) || Boolean(bc));
+    return mode === 'client' && (Boolean(hostConn && hostConn.open) || bcHostSeen);
   }
 
   function getStatus() {
@@ -525,7 +660,12 @@
     sendPlayerSync: sendPlayerSync,
     sendReactionChoice: sendReactionChoice,
     sendFxEvent: sendFxEvent,
+    isP2pOpen: isP2pOpen,
     isConnectedClient: isConnectedClient,
     getStatus: getStatus
   };
+
+  if (typeof global.addEventListener === 'function') {
+    global.addEventListener('beforeunload', disconnect);
+  }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -425,9 +425,9 @@
     merged.gmGridOpen = Boolean(raw.gmGridOpen);
     merged.theme = Object.assign({}, DATA.DEFAULT_THEME, raw.theme || {});
     merged.customIcons = Array.isArray(raw.customIcons) ? raw.customIcons : [];
-    merged.autoApplyDamage = raw.autoApplyDamage !== undefined ? Boolean(raw.autoApplyDamage) : true;
-    merged.animationsEnabled = raw.animationsEnabled !== undefined ? Boolean(raw.animationsEnabled) : true;
-    merged.reactionPopupEnabled = raw.reactionPopupEnabled !== undefined ? Boolean(raw.reactionPopupEnabled) : true;
+    merged.autoApplyDamage = true;
+    merged.animationsEnabled = true;
+    merged.reactionPopupEnabled = true;
     merged.selectedRollAttr = raw.selectedRollAttr || 'intelecto';
     merged.skillBonus = (raw.skillBonus === 'auto' || raw.skillBonus === undefined) ? 'auto' : (Number.isFinite(Number(raw.skillBonus)) ? Number(raw.skillBonus) : 'auto');
     merged.zombarReiMode = raw.zombarReiMode === 'menos10' ? 'menos10' : 'dano';
@@ -806,6 +806,8 @@
     openNextReactionPopup();
   }
 
+  let hadLoginSyncToast = false;
+
   function applySharedState(remoteShared, remotePendingReaction, opts) {
     if (!remoteShared || !Array.isArray(remoteShared.characters)) return;
     const prevActiveTurnId = state.activeTurnId;
@@ -837,6 +839,10 @@
       if (deltas.selectedPeDiff) pulseResourceUi('espirito', deltas.selectedPeDiff);
       if (deltas.selectedCondChanged) pulseConditionsUi();
       deltas.condToasts.forEach(function (msg) { showToast(msg); });
+      if (!session.loggedIn && !hadLoginSyncToast) {
+        hadLoginSyncToast = true;
+        showToast('Conectado à sala ' + activeRoomCode + '! Fichas sincronizadas.');
+      }
       if (isPlayerView() && state.activeTurnId && state.activeTurnId !== prevActiveTurnId) {
         const nextTurnChar = getChar(state.activeTurnId);
         if (nextTurnChar && isOwnedBySessionPlayer(nextTurnChar)) {
@@ -874,6 +880,7 @@
     if (!SYNC) return;
     activeRoomCode = SYNC.setRoomCode(code || activeRoomCode);
     SYNC.startHost(activeRoomCode, {
+      getSyncRev: function () { return Number(state.syncRev) || 0; },
       getPayload: function () { return buildSyncPayload(); },
       onPlayerSync: function (payload) {
         if (!payload || !payload.shared) return;
@@ -967,6 +974,7 @@
       els.loginPlayerRoomCode.value = activeRoomCode;
     }
     SYNC.connectClient(activeRoomCode, {
+      getSyncRev: function () { return Number(state.syncRev) || 0; },
       onResourcePatch: function (patch) {
         applyResourcePatch(patch);
       },
@@ -1402,18 +1410,22 @@
     return { penalty: penalty, forceDisadvantage: forceDisadvantage, reasons: reasons };
   }
 
-  function consumeAfterRollConditions(char) {
+  function consumeAfterRollConditions(char, attrKey) {
     if (!char || !Array.isArray(char.condicoes)) return;
     const before = char.condicoes.length;
-    char.condicoes = char.condicoes.filter(function (c) { return !c.consumeOnRoll; });
+    char.condicoes = char.condicoes.filter(function (c) {
+      if (!c.consumeOnRoll) return true;
+      if (c.attrKey && c.attrKey !== (attrKey || '')) return true;
+      return false;
+    });
     if (char.condicoes.length !== before) {
       addLog('Efeito temporário de rolagem em <strong>' + escapeHtml(char.nome) + '</strong> foi consumido.', 'info');
     }
   }
 
-  function getEffectiveRollMode(char) {
-    let hasAdv = state.rollMode === 'vantagem';
-    let hasDis = state.rollMode === 'desvantagem';
+  function getEffectiveRollMode(char, attrKey) {
+    let hasAdv = !isPlayerView() && state.rollMode === 'vantagem';
+    let hasDis = !isPlayerView() && state.rollMode === 'desvantagem';
     const reasons = [];
     const condFx = getConditionRollEffects(char);
 
@@ -1424,9 +1436,10 @@
 
     if (char && Array.isArray(char.condicoes)) {
       char.condicoes.forEach(function (cond) {
+        if (cond.attrKey && (!attrKey || cond.attrKey !== attrKey)) return;
         if (cond.rollEffect === 'vantagem' || cond.nome === 'Vantagem') {
           hasAdv = true;
-          reasons.push('Vantagem (Condição)');
+          reasons.push(cond.isGmNextRollGrant ? cond.nome : 'Vantagem (Condição)');
         }
         if (cond.rollEffect === 'desvantagem' || cond.nome === 'Desvantagem' || cond.nome === 'Caído') {
           hasDis = true;
@@ -1439,6 +1452,38 @@
       return { advantage: false, disadvantage: false, penalty: condFx.penalty, reasons: reasons.concat('Vantagem/Desvantagem anuladas') };
     }
     return { advantage: hasAdv, disadvantage: hasDis, penalty: condFx.penalty, reasons: reasons };
+  }
+
+  function grantNextRollEffect(targetChar, effectKind, attrKey) {
+    if (isPlayerView() || !targetChar) return;
+    const cleanAttr = attrKey || '';
+    const attrMeta = cleanAttr ? DATA.ATRIBUTOS.find(function (a) { return a.key === cleanAttr; }) : null;
+    const attrLabel = attrMeta ? attrMeta.label : 'Qualquer Teste';
+    const isAdv = effectKind === 'vantagem';
+    const condName = (isAdv ? 'Vantagem' : 'Desvantagem') + ' (Próx. ' + attrLabel + ')';
+    if (!Array.isArray(targetChar.condicoes)) targetChar.condicoes = [];
+    targetChar.condicoes = targetChar.condicoes.filter(function (c) {
+      return !(c.isGmNextRollGrant && (c.attrKey || '') === cleanAttr);
+    });
+    targetChar.condicoes.push({
+      id: uid('cond'),
+      nome: condName,
+      cor: isAdv ? '#3c98c9' : '#8e4c9c',
+      tipo: isAdv ? 'positiva' : 'negativa',
+      icone: isAdv ? 'star' : 'eye',
+      rollEffect: isAdv ? 'vantagem' : 'desvantagem',
+      attrKey: cleanAttr,
+      consumeOnRoll: true,
+      isGmNextRollGrant: true,
+      turnos: 99,
+      detalhe: ''
+    });
+    queueFloatingNumber(targetChar.id, '+ ' + (isAdv ? 'Vantagem' : 'Desvant.') + ' (' + (attrMeta ? attrMeta.abbr : 'Teste') + ')', 'cond');
+    addLog('<strong>Mestre</strong> concedeu <strong>' + escapeHtml(condName) + '</strong> para <strong>' + escapeHtml(targetChar.nome) + '</strong>.', 'turn');
+    showToast(condName + ' aplicada em ' + targetChar.nome + '!');
+    saveState();
+    renderAll();
+    pulseConditionsUi();
   }
 
   function compressImageFile(file, maxSize, callback) {
@@ -1673,14 +1718,14 @@
       'sheetDefense', 'btnCopyPlayerLink', 'btnSaveSheetToBank', 'btnEditChar', 'btnDeleteChar',
       'vidaText', 'vidaFill', 'espiritoText', 'espiritoFill', 'almaText', 'almaGems', 'soulActionsBar',
       'autoCondNotice',
-      'rollModeGroup', 'toggleSoulD4', 'attributesGrid',
+      'rollModeGroup', 'gmRollGrantBar', 'gmRollGrantAttr', 'btnGrantAdvantage', 'btnGrantDisadvantage', 'toggleSoulD4', 'attributesGrid',
       'skillRollerPanel', 'skillStepBadge', 'skillProfBadge', 'skillBonusSelect', 'btnRollPureAttr', 'skillRollPreview',
       'newSkillName', 'newSkillAttr', 'btnAddSkill', 'skillsList',
       'sheetAbilitiesList',
       'conditionPresetSelect', 'conditionTurnsInput', 'btnAddCondition', 'conditionsList',
       'sheetCoinsText', 'btnOpenAddItem', 'equippedSlotsGrid', 'inventoryList',
       'attackerNameBadge', 'selectedAbilityCard', 'targetSelect', 'btnAddTarget', 'selectedTargetsBar',
-      'combatActionType', 'chkSpendAction', 'chkAutoApplyDamage', 'chkEnableAnims', 'chkReactionPopup',
+      'combatActionType',
       'targetInfoBadge', 'gmDiceFudgeBar', 'chkGmFudgeOnce', 'btnExecuteSelectedAbility', 'abilityExecHint',
       'attackBonusSelect', 'attackCustomMod', 'btnRollAttack', 'attackResultBox',
       'damageFormulaInput', 'btnRollDamage', 'pendingDamageActions', 'btnApplyDamage', 'btnApplyHeal', 'damageResultBox',
@@ -2027,6 +2072,18 @@
             '</div>' +
           '</div>' +
           (c.condicoes && c.condicoes.length ? '<div class="gm-card-conds">' + renderMiniConditionPills(c.condicoes, 8, c.id) + '</div>' : '') +
+          '<div class="gm-card-grant-row">' +
+            '<select data-gm-grant-attr="' + escapeHtml(c.id) + '" aria-label="Atributo para vantagem ou desvantagem">' +
+              '<option value="">Próx. Qualquer</option>' +
+              '<option value="fisico">Físico</option>' +
+              '<option value="presenca">Presença</option>' +
+              '<option value="intelecto">Intelecto</option>' +
+              '<option value="acuidade">Acuidade</option>' +
+              '<option value="impulso">Impulso</option>' +
+            '</select>' +
+            '<button type="button" class="btn-mini btn-grant-adv" data-gm-grant="' + escapeHtml(c.id) + ':vantagem">+ Vant.</button>' +
+            '<button type="button" class="btn-mini btn-grant-dis" data-gm-grant="' + escapeHtml(c.id) + ':desvantagem">+ Desv.</button>' +
+          '</div>' +
           (showAssignRow ? (
             '<div class="gm-assign-row">' +
               '<span>Designar a:</span>' +
@@ -2119,6 +2176,9 @@
     const waitingBlocker = getWaitingTurnBlocker();
     if (waitingBlocker) notes.push('Aguardando a sua vez (turno de ' + waitingBlocker.nome + ')');
     if (isCharDead(char)) notes.unshift('DERROTADO (0 PV) — Não pode agir');
+    (char.condicoes || []).forEach(function (c) {
+      if (c && c.isGmNextRollGrant) notes.push('Mestre concedeu: ' + c.nome);
+    });
     if (effMode.reasons.length > 0) notes.push('Condição automática de dado: ' + effMode.reasons.join(', '));
     if ((char.condicoes || []).some(function (c) { return c.blocksActions || c.nome === 'Atordoado'; })) notes.push('Atordoado ativo');
     if ((char.condicoes || []).some(function (c) { return c.damageReduction > 0 || c.nome === 'Protegido'; })) notes.push('Protegido (-2 dano)');
@@ -2338,18 +2398,13 @@
   }
 
   function renderCombatPanel(char) {
-    if (isPlayerView() && els.chkSpendAction) {
-      els.chkSpendAction.checked = true;
-    }
     els.attackerNameBadge.textContent = 'Atacante: ' + char.nome;
 
     const visible = getVisibleCharacters();
     els.targetSelect.innerHTML = visible.map(function (c) {
       const tag = c.tipo === 'enemy' ? '[Inimigo]' : '[Aliado]';
-      const hideNums = shouldHideCharStats(c);
-      const info = hideNums ? getEnemyQualitativeStatus(c) : ('DEF ' + getEffectiveDefense(c) + ' | Vida ' + c.vida + '/' + c.vidaMax);
       return '<option value="' + escapeHtml(c.id) + '"' + (c.id === state.targetId ? ' selected' : '') + '>' +
-        escapeHtml(c.nome + ' ' + tag + ' (' + info + ')') +
+        escapeHtml(c.nome + ' ' + tag) +
       '</option>';
     }).join('');
 
@@ -2362,12 +2417,8 @@
 
     els.targetInfoBadge.innerHTML = targets.length > 0
       ? targets.map(function (t) {
-          const hideNums = shouldHideCharStats(t);
           const condsHtml = renderMiniConditionPills(t.condicoes, 3, '');
-          const base = hideNums
-            ? ('<strong>' + escapeHtml(t.nome) + '</strong> (' + escapeHtml(getEnemyQualitativeStatus(t)) + ')')
-            : ('<strong>' + escapeHtml(t.nome) + '</strong> (DEF ' + getEffectiveDefense(t) + ' • Vida ' + t.vida + '/' + t.vidaMax + ')');
-          return base + (condsHtml ? (' ' + condsHtml) : '');
+          return '<strong>' + escapeHtml(t.nome) + '</strong>' + (condsHtml ? (' ' + condsHtml) : '');
         }).join(' &nbsp;|&nbsp; ')
       : 'Selecione um ou mais alvos.';
 
@@ -2405,7 +2456,7 @@
       const missingTarget = needsTarget && targets.length === 0;
       const noZombarMarks = hab.specialMechanic === 'zombar_do_rei' && primaryTarget && targetMarks === 0;
       const hasPipCheck = hab.acao === 'principal' || hab.acao === 'bonus' || hab.acao === 'reacao';
-      const missingAction = els.chkSpendAction.checked && hasPipCheck && Number(char.acoes[hab.acao] || 0) <= 0;
+      const missingAction = hasPipCheck && Number(char.acoes[hab.acao] || 0) <= 0;
 
       let specialPreviewHtml = '';
       if (hab.specialMechanic === 'escarnecer' && primaryTarget) {
@@ -2510,7 +2561,7 @@
       else if (missingPE) blockReason = 'Espírito (PE) insuficiente (' + peCost + ' PE necessário).';
       else if (missingManobras) blockReason = 'Sem Manobras de Combate restantes (5x por descanso curto).';
       else if (missingAttackForManobra) blockReason = 'Manobras de combate só podem ser usadas logo após um ataque físico.';
-      else if (missingAction) blockReason = 'Sem "' + actLabel + '" restante neste turno (ou desmarque Gastar ação).';
+      else if (missingAction) blockReason = 'Sem "' + actLabel + '" restante neste turno.';
       else if (missingTarget) blockReason = 'Selecione ao menos um alvo acima ou clicando em Mirar.';
       else if (noZombarMarks) blockReason = 'Use Escarnecer primeiro para colocar Marca de Zombaria no alvo.';
 
@@ -2524,10 +2575,6 @@
       els.btnExecuteSelectedAbility.disabled = true;
       els.abilityExecHint.hidden = true;
     }
-
-    els.chkAutoApplyDamage.checked = state.autoApplyDamage;
-    els.chkEnableAnims.checked = state.animationsEnabled;
-    if (els.chkReactionPopup) els.chkReactionPopup.checked = state.reactionPopupEnabled;
 
     const prevBonusVal = els.attackBonusSelect.value;
     const attrOpts = DATA.ATRIBUTOS.map(function (a) {
@@ -2705,7 +2752,7 @@
     els.btnPassTurn.classList.toggle('is-waiting-turn', Boolean(waitingOn));
     els.btnPassTurn.title = waitingOn
       ? ('Aguardando a sua vez — turno de ' + waitingOn.nome)
-      : 'Passar turno (Iniciativa Pipoca)';
+      : 'Passar turno (Iniciativa Estratégica)';
     els.hudTurnHint.classList.toggle('is-waiting-turn', Boolean(waitingOn));
     els.hudTurnHint.textContent = waitingOn
       ? 'Aguardando a sua vez'
@@ -3017,7 +3064,7 @@
     if (isPlayerView() && (char.tipo === 'enemy' || !isOwnedBySessionPlayer(char))) return;
     if (isCharDead(char)) { showToast(char.nome + ' está derrotado (0 PV) e não pode agir.', true); return; }
     if (blockIfWaitingTurn()) return;
-    performD20Roll(char, attr.label, getEffectiveAttr(char, attrKey));
+    performD20Roll(char, attr.label, getEffectiveAttr(char, attrKey), attrKey);
   }
 
   function rollSkillTest(skillName) {
@@ -3030,10 +3077,10 @@
     const attrMeta = DATA.ATRIBUTOS.find(function (a) { return a.key === attrKey; }) || DATA.ATRIBUTOS[2];
     const bonus = getEffectiveSkillBonus(char);
     const mod = getEffectiveAttr(char, attrKey) + bonus;
-    performD20Roll(char, skillName + ' (' + attrMeta.abbr + (bonus ? ' +' + bonus : '') + ')', mod);
+    performD20Roll(char, skillName + ' (' + attrMeta.abbr + (bonus ? ' +' + bonus : '') + ')', mod, attrKey);
   }
 
-  function performD20Roll(char, label, modifier) {
+  function performD20Roll(char, label, modifier, attrKey) {
     let usedSoul = false;
     if (state.useSoulD4) {
       if (char.alma > 0) {
@@ -3045,7 +3092,7 @@
       state.useSoulD4 = false;
     }
 
-    const effMode = getEffectiveRollMode(char);
+    const effMode = getEffectiveRollMode(char, attrKey);
     const netMod = (Number(modifier) || 0) - (effMode.penalty || 0);
     const res = DICE.rollD20(netMod, {
       advantage: effMode.advantage,
@@ -3054,7 +3101,7 @@
     });
 
     const penNote = effMode.penalty > 0 ? (' [Penalidade -' + effMode.penalty + ']') : '';
-    consumeAfterRollConditions(char);
+    consumeAfterRollConditions(char, attrKey);
 
     playDiceAnimation(label, res.total, 20, res.breakdown + penNote, { isNat20: res.isNat20, isNat1: res.isNat1 });
     addLog('<strong>' + escapeHtml(char.nome) + '</strong> rolou <strong>' + escapeHtml(label) + '</strong>: <strong>' + res.total + '</strong> (' + escapeHtml(res.breakdown + penNote) + ')', res.isNat20 ? 'crit' : 'info');
@@ -3480,7 +3527,7 @@
       picked = 'skip';
     }
 
-    const atkMode = getEffectiveRollMode(attacker);
+    const atkMode = getEffectiveRollMode(attacker, ctx.attrKey);
     const atkNetMod = ctx.baseMod - (atkMode.penalty || 0);
     const defBase = getEffectiveDefense(defender);
     const prof = getProficiencyBonus(defender);
@@ -3492,7 +3539,7 @@
     }, effectiveTargetDef);
     const atkPenNote = atkMode.penalty > 0 ? (' [-' + atkMode.penalty + ']') : '';
     ctx.usedSoulD4 = false;
-    consumeAfterRollConditions(attacker);
+    consumeAfterRollConditions(attacker, ctx.attrKey);
 
     const defShown = shouldHideCharStats(defender) ? '?' : defBase;
     let hit = false;
@@ -3556,10 +3603,10 @@
         addLog('<strong>' + escapeHtml(attacker.nome) + '</strong> acertou (' + atkRes.total + ' vs DEF ' + defBase + '); <strong>' + escapeHtml(defender.nome) + '</strong> não conseguiu abrir espaço para Contra-atacar.', 'info');
       } else {
         const counterProfile = getDefenderCounterProfile(defender);
-        const defMode = getEffectiveRollMode(defender);
+        const defMode = getEffectiveRollMode(defender, counterProfile.atributoAtaque);
         const cMod = getEffectiveAttr(defender, counterProfile.atributoAtaque) - (defMode.penalty || 0);
         const counterRes = DICE.rollD20(cMod, { advantage: defMode.advantage, disadvantage: defMode.disadvantage });
-        consumeAfterRollConditions(defender);
+        consumeAfterRollConditions(defender, counterProfile.atributoAtaque);
 
         const atkDef = getEffectiveDefense(attacker);
         const counterHits = counterRes.isNat20 || (!counterRes.isNat1 && counterRes.total >= atkDef);
@@ -3725,7 +3772,7 @@
     if (blockIfWaitingTurn()) return null;
 
     const actionType = els.combatActionType ? els.combatActionType.value : 'principal';
-    if (!options.skipActionCheck && !customLabel && els.chkSpendAction.checked && !spendActionCost(attacker, actionType)) {
+    if (!options.skipActionCheck && !customLabel && !spendActionCost(attacker, actionType)) {
       return null;
     }
 
@@ -3774,7 +3821,7 @@
       state.useSoulD4 = false;
     }
 
-    const effMode = getEffectiveRollMode(attacker);
+    const effMode = getEffectiveRollMode(attacker, attrKey);
     const totalMod = baseMod + extraCustom - (effMode.penalty || 0);
     const primaryTargetDef = targets[0] ? getEffectiveDefense(targets[0]) : 10;
     const res = rollAttackD20(totalMod, {
@@ -3783,7 +3830,7 @@
       soulD4: usedSoul
     }, primaryTargetDef);
     const penNote = effMode.penalty > 0 ? (' [-' + effMode.penalty + ']') : '';
-    consumeAfterRollConditions(attacker);
+    consumeAfterRollConditions(attacker, attrKey);
 
     playDiceAnimation(label, res.total, 20, res.breakdown + penNote, { isNat20: res.isNat20, isNat1: res.isNat1 });
 
@@ -4171,7 +4218,7 @@
 
     if (char.alma < almaCost) { showToast('Pontos de Alma insuficientes.', true); return; }
     if (char.espirito < peCost) { showToast('Espírito insuficiente (' + peCost + ' PE).', true); return; }
-    if (els.chkSpendAction.checked && hab.acao && hab.acao !== 'livre' && hab.acao !== 'movimento' && !spendActionCost(char, hab.acao)) return;
+    if (hab.acao && hab.acao !== 'livre' && hab.acao !== 'movimento' && !spendActionCost(char, hab.acao)) return;
 
     char.espirito -= peCost;
     char.alma -= almaCost;
@@ -4503,7 +4550,7 @@
       state.activeTurnId = best.id;
       if (!isPlayerView()) state.selectedId = best.id;
       playDiceAnimation('Iniciativa: ' + best.nome, best.iniciativa, 20, 'Maior iniciativa inicia', {});
-      addLog('<strong>Iniciativa Pipoca (Rodada 1):</strong> <strong>' + escapeHtml(best.nome) + '</strong> (' + best.iniciativa + ') começa!', 'turn');
+      addLog('<strong>Iniciativa Estratégica (Rodada 1):</strong> <strong>' + escapeHtml(best.nome) + '</strong> (' + best.iniciativa + ') começa!', 'turn');
     }
     saveState();
     renderAll();
@@ -4578,7 +4625,7 @@
       els.btnForceNextRound.hidden = true;
       renderPickerList(allAlive);
     } else {
-      els.pickerPromptText.textContent = (active ? active.nome + ' concluiu o turno. ' : '') + 'Escolha para qual jogador ou participante passar o turno (Iniciativa Pipoca):';
+      els.pickerPromptText.textContent = (active ? active.nome + ' concluiu o turno. ' : '') + 'Escolha para qual jogador ou participante passar o turno (Iniciativa Estratégica):';
       els.btnForceNextRound.hidden = isPlayerView();
       renderPickerList(candidates);
     }
@@ -4665,8 +4712,11 @@
   }
 
   function handleCritAdjacent() {
-    els.chkSpendAction.checked = false;
-    addLog('<strong>CRÍTICO:</strong> Golpe em Área liberado!', 'crit');
+    const atk = getChar(state.criticalContext && state.criticalContext.attackerId) || getSelectedChar();
+    if (atk && atk.acoes) {
+      atk.acoes.principal = (Number(atk.acoes.principal) || 0) + 1;
+    }
+    addLog('<strong>CRÍTICO:</strong> Golpe em Área liberado (+1 Ação Principal)!', 'crit');
     els.modalCritical.hidden = true;
     saveState();
     renderAll();
@@ -5059,8 +5109,13 @@
       if (els.loginPlayerPassword) els.loginPlayerPassword.value = '';
       session = { loggedIn: true, role: 'player', playerCharId: match.id, playerEmail: enteredEmail };
       saveSession();
-      if (SYNC && (!SYNC.isConnectedClient() || SYNC.getStatus().roomCode !== activeRoomCode)) {
-        connectAsPlayer((els.loginPlayerRoomCode && els.loginPlayerRoomCode.value) || activeRoomCode);
+      if (SYNC) {
+        const typedRoom = SYNC.sanitizeRoomCode((els.loginPlayerRoomCode && els.loginPlayerRoomCode.value) || activeRoomCode);
+        if (!SYNC.isP2pOpen() || SYNC.getStatus().roomCode !== typedRoom) {
+          connectAsPlayer(typedRoom);
+        } else {
+          SYNC.requestSync();
+        }
       }
       showToast('Bem-vindo, ' + match.nome + '!');
       renderAll();
@@ -5101,8 +5156,13 @@
       }
       session = { loggedIn: true, role: 'player', playerCharId: chosenId, playerEmail: '' };
       saveSession();
-      if (SYNC && (!SYNC.isConnectedClient() || SYNC.getStatus().roomCode !== activeRoomCode)) {
-        connectAsPlayer((els.loginPlayerRoomCode && els.loginPlayerRoomCode.value) || activeRoomCode);
+      if (SYNC) {
+        const typedRoom = SYNC.sanitizeRoomCode((els.loginPlayerRoomCode && els.loginPlayerRoomCode.value) || activeRoomCode);
+        if (!SYNC.isP2pOpen() || SYNC.getStatus().roomCode !== typedRoom) {
+          connectAsPlayer(typedRoom);
+        } else {
+          SYNC.requestSync();
+        }
       }
       renderAll();
     });
@@ -5313,6 +5373,17 @@
         saveState();
         renderAll();
         pulseConditionsUi();
+        return;
+      }
+      const gmGrantBtn = e.target.closest('[data-gm-grant]');
+      if (gmGrantBtn) {
+        if (isPlayerView()) return;
+        const parts = gmGrantBtn.dataset.gmGrant.split(':');
+        const targetChar = getChar(parts[0]);
+        if (!targetChar) return;
+        const cardEl = gmGrantBtn.closest('.gm-card');
+        const attrSel = cardEl ? cardEl.querySelector('[data-gm-grant-attr]') : null;
+        grantNextRollEffect(targetChar, parts[1], attrSel ? attrSel.value : '');
       }
     });
 
@@ -5587,12 +5658,24 @@
     });
 
     els.rollModeGroup.addEventListener('click', function (e) {
+      if (isPlayerView()) return;
       const btn = e.target.closest('[data-mode]');
       if (!btn) return;
       state.rollMode = btn.dataset.mode;
       saveState();
       renderAll();
     });
+
+    if (els.btnGrantAdvantage) {
+      els.btnGrantAdvantage.addEventListener('click', function () {
+        grantNextRollEffect(getSelectedChar(), 'vantagem', els.gmRollGrantAttr ? els.gmRollGrantAttr.value : '');
+      });
+    }
+    if (els.btnGrantDisadvantage) {
+      els.btnGrantDisadvantage.addEventListener('click', function () {
+        grantNextRollEffect(getSelectedChar(), 'desvantagem', els.gmRollGrantAttr ? els.gmRollGrantAttr.value : '');
+      });
+    }
 
     els.toggleSoulD4.addEventListener('click', function () {
       useSoulPointAction('d4_test');
@@ -5708,28 +5791,6 @@
       const rem = e.target.closest('[data-remove-target]');
       if (rem) toggleTargetId(rem.dataset.removeTarget);
     });
-
-    els.chkSpendAction.addEventListener('change', function () {
-      if (isPlayerView()) {
-        els.chkSpendAction.checked = true;
-        return;
-      }
-      const ch = getSelectedChar();
-      if (ch) renderCombatPanel(ch);
-    });
-    els.chkAutoApplyDamage.addEventListener('change', function () {
-      if (isPlayerView()) return;
-      state.autoApplyDamage = els.chkAutoApplyDamage.checked;
-      saveState();
-    });
-    els.chkEnableAnims.addEventListener('change', function () { state.animationsEnabled = els.chkEnableAnims.checked; saveState({ localOnly: true }); });
-    if (els.chkReactionPopup) {
-      els.chkReactionPopup.addEventListener('change', function () {
-        if (isPlayerView()) return;
-        state.reactionPopupEnabled = els.chkReactionPopup.checked;
-        saveState();
-      });
-    } 
 
     function handleDefenseReactionClick(choice) {
       if (isPlayerView() && pendingIncomingAttack && pendingIncomingAttack.targetIdsQueue.length > 0) {
@@ -6135,7 +6196,7 @@
       nextChar.manobraWindowOpen = false;
       state.activeTurnId = nextChar.id;
       if (!isPlayerView()) state.selectedId = nextChar.id;
-      addLog('<strong>Turno de ' + escapeHtml(nextChar.nome) + '</strong> (Iniciativa Pipoca — Rodada ' + state.round + ').', 'turn');
+      addLog('<strong>Turno de ' + escapeHtml(nextChar.nome) + '</strong> (Iniciativa Estratégica — Rodada ' + state.round + ').', 'turn');
       const hasPendingSlow = (state.delayedAttacks || []).some(function (d) { return d.attackerId === nextChar.id; });
       if (hasPendingSlow) {
         showToast(nextChar.nome + ' tem golpe lento pronto para descarregar neste turno!', true);

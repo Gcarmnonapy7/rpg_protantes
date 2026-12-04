@@ -2182,6 +2182,72 @@ button {
   margin-left: auto;
 }
 
+.gm-grant-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong);
+  background: color-mix(in srgb, var(--sapphire) 6%, var(--bg-surface));
+  margin-bottom: 8px;
+}
+
+.gm-grant-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--sapphire);
+  white-space: nowrap;
+}
+
+.gm-grant-bar select {
+  min-width: 130px;
+  font-size: 12px;
+  padding: 3px 6px;
+}
+
+.btn-grant-adv {
+  border-color: color-mix(in srgb, var(--sapphire) 55%, var(--border-soft));
+  background: color-mix(in srgb, var(--sapphire) 14%, var(--bg-surface));
+  color: var(--sapphire);
+}
+
+.btn-grant-adv:hover {
+  background: var(--sapphire);
+  border-color: var(--sapphire);
+  color: #ffffff;
+}
+
+.btn-grant-dis {
+  border-color: color-mix(in srgb, var(--crimson) 55%, var(--border-soft));
+  background: color-mix(in srgb, var(--crimson) 12%, var(--bg-surface));
+  color: var(--crimson);
+}
+
+.btn-grant-dis:hover {
+  background: var(--crimson);
+  border-color: var(--crimson);
+  color: #ffffff;
+}
+
+.gm-card-grant-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.gm-card-grant-row select {
+  flex: 1;
+  min-width: 105px;
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
 .gm-verdict-row {
   display: flex;
   align-items: center;
